@@ -21,11 +21,12 @@ header{display:flex;align-items:center;justify-content:space-between;gap:12px}h1
 <div id="notice" class="notice">Waiting for a telemetry session. Start the read-only logger.</div>
 <section class="stats">
 <div class="card"><div class="label">Discharge pressure</div><div id="pressure" class="value">—</div><small id="psi">—</small></div>
-<div class="card"><div class="label">Compressor duty</div><div id="duty" class="value">—</div><small id="pump">Pressurizing: —</small></div>
+<div class="card"><div class="label">Compressor duty</div><div id="duty" class="value">—</div><small id="pump">Pressurizing: —</small><div id="qduty" class="support muted">Q duty: —</div></div>
 <div class="card"><div class="label">Enclosure temperature</div><div id="temp" class="value">—</div><small id="hours">Lifetime compressor: —</small></div>
 <div class="card"><div class="label">Active alarms</div><div id="alarms" class="value">—</div><small id="alarmtext">—</small></div>
 </section>
 <section class="cans" id="canisters"></section>
+<section class="card" id="fastpanel"><div class="canhead"><h2>High-resolution pneumatic trace <small>last 60 seconds</small></h2><span id="faststatus" class="muted">Waiting for high-resolution samples</span></div><div class="graphs" style="margin-top:9px"><div><h3>Pressure <small>mbar · Q</small></h3><canvas id="fastpressure" class="plot"></canvas></div><div><h3>Pressurizing <small>0 = off · 1 = on</small></h3><canvas id="fastpump" class="plot"></canvas></div></div><div class="line"><span id="fastmetrics">Starts: — · last burst: — · observed duty: —</span><a class="action" id="fastlink" href="/download?file=fast.csv">High-resolution CSV</a></div></section>
 <section class="graphs"><div class="card"><div class="charthead"><h2>Pressure <small>mbar</small></h2><select id="range" aria-label="Trend period"><option value="30m">30 min</option><option value="6h">6 hours</option><option value="24h">24 hours</option><option value="all">Whole test</option></select></div><canvas id="pressureplot" class="plot"></canvas></div><div class="card"><h2>Compressor duty <small>%</small></h2><canvas id="dutyplot" class="plot"></canvas></div></section>
 <section class="card"><div class="canhead"><h2>Test evidence &amp; alerts</h2><span id="evidence" class="neutral">Not demonstrated</span></div><div id="events" class="events eventlog"><small>Waiting for observed transitions.</small></div></section>
 <footer class="foot"><span id="session" class="muted">No session</span><span class="muted">Read-only controller indications · No numeric dew point or saturation data</span><div class="controls"><a id="csvlink" href="/download?file=telemetry.csv">CSV log</a><a id="eventlink" href="/download?file=events.json">All alerts</a><a id="reportlink" href="/report" target="_blank" rel="noopener">Open test report</a></div></footer>
@@ -68,18 +69,18 @@ function updateCanisters(row,summary,events){
     old.children[1].innerHTML=fresh.children[1].innerHTML;
   }
 }
-function plot(id,rows,key,color,maxHint,windowS=1800){
+function plot(id,rows,key,color,maxHint,windowS=1800,step=false,gapMs=null){
   let canvas=$(id), rect=canvas.getBoundingClientRect(), scale=window.devicePixelRatio||1, W=Math.max(10,rect.width), H=Math.max(10,rect.height);
   canvas.width=W*scale;canvas.height=H*scale;let ctx=canvas.getContext("2d");ctx.scale(scale,scale);ctx.font="11px system-ui";ctx.lineWidth=1;
   let data=rows.map(r=>({x:Date.parse(r.timestamp_utc),y:valid(r)?n(r[key]):NaN})).filter(p=>Number.isFinite(p.x));let latest=data.at(-1)?.x||Date.now();let lo=latest-windowS*1000;data=data.filter(p=>p.x>=lo);
-  let max=Math.max(maxHint,...data.filter(p=>Number.isFinite(p.y)).map(p=>p.y));max=Math.ceil(max/(key==="duty_pct"?25:10))*(key==="duty_pct"?25:10);
+  let max=Math.max(maxHint,...data.filter(p=>Number.isFinite(p.y)).map(p=>p.y));if(!step)max=Math.ceil(max/(key==="duty_pct"?25:10))*(key==="duty_pct"?25:10);
   const padL=34,padR=10,padT=8,padB=23,gw=W-padL-padR,gh=H-padT-padB;
   ctx.strokeStyle="#28404f";ctx.fillStyle="#93a9bb";ctx.textAlign="right";ctx.textBaseline="middle";
-  for(let i=0;i<=4;i++){let y=padT+i*gh/4;ctx.beginPath();ctx.moveTo(padL,y);ctx.lineTo(W-padR,y);ctx.stroke();ctx.fillText((max*(1-i/4)).toFixed(0),padL-6,y)}
-  ctx.textAlign="left";ctx.fillText(windowS>3600?"-"+(windowS/3600).toFixed(1)+"h":"-"+Math.round(windowS/60)+"m",padL,H-9);ctx.textAlign="right";ctx.fillText("Latest",W-padR,H-9);
+  let ticks=step?1:4;for(let i=0;i<=ticks;i++){let y=padT+i*gh/ticks;ctx.beginPath();ctx.moveTo(padL,y);ctx.lineTo(W-padR,y);ctx.stroke();ctx.fillText((max*(1-i/ticks)).toFixed(0),padL-6,y)}
+  ctx.textAlign="left";ctx.fillText(windowS<=120?"-"+Math.round(windowS)+"s":windowS>3600?"-"+(windowS/3600).toFixed(1)+"h":"-"+Math.round(windowS/60)+"m",padL,H-9);ctx.textAlign="right";ctx.fillText("Latest",W-padR,H-9);
   ctx.strokeStyle=color;ctx.lineWidth=2;ctx.beginPath();let prev=null;
   for(let p of data){if(!Number.isFinite(p.y)){prev=null;continue}let x=padL+(p.x-lo)/(windowS*1000)*gw,y=padT+gh-p.y/max*gh;
-    if(!prev||p.x-prev.x>Math.max(15000,windowS*1000/300*2.5))ctx.moveTo(x,y);else ctx.lineTo(x,y);prev=p;
+    if(!prev||p.x-prev.x>(gapMs??Math.max(15000,windowS*1000/300*2.5)))ctx.moveTo(x,y);else{if(step)ctx.lineTo(x,padT+gh-prev.y/max*gh);ctx.lineTo(x,y)}prev=p;
   }ctx.stroke();
   if(!data.some(p=>Number.isFinite(p.y))){ctx.textAlign="center";ctx.fillText("Waiting for valid data",W/2,H/2)}
 }
@@ -120,6 +121,7 @@ function archiveOptions(d){
   else if($("testmessage").textContent.startsWith("Running:")||$("testmessage").textContent.startsWith("Stopping")||$("testmessage").textContent.startsWith("Legacy"))$("testmessage").textContent="Test saved. Ready.";
   const suffix=d.session?"&session="+encodeURIComponent(d.session):"";
   $("csvlink").href="/download?file=telemetry.csv"+suffix;
+  $("fastlink").href="/download?file=fast.csv"+suffix;
   $("eventlink").href="/download?file=events.json"+suffix;
   $("reportlink").href="/report"+(d.session?"?session="+encodeURIComponent(d.session):"");
 }
@@ -138,8 +140,16 @@ function render(d){
   $("time").textContent=row?new Date(row.timestamp_utc).toLocaleTimeString()+" · "+ageText(d.age_s):"—";
   let notice=chosen&&d.active?.id!==d.session?"Recalled test · historical readings, not live.":!row?"Waiting for a telemetry session. Start the read-only logger.":stopped?"Session completed. Last logged values displayed.":stale?"No recent telemetry. Last logged values displayed.":!valid(row)?"Observation invalid: "+(row.error||"Unknown error"):"";
   $("notice").textContent=notice;$("notice").classList.toggle("hidden",!notice);
-  let r=valid(row)?row:null;val("pressure",num(r?.pressure_mbar),"mbar");$("psi").textContent=Number.isFinite(n(r?.pressure_mbar))?(n(r.pressure_mbar)/68.9476).toFixed(3)+" psi":"—";
-  val("duty",num(r?.duty_pct),"%");$("pump").textContent="Pressurizing now: "+(r?r.pressurizing==="True"?"YES":"NO":"—");
+  let r=valid(row)?row:null,fast=d.fast||{},fastRows=d.fast_rows||[],f=fastRows.at(-1),fValid=valid(f),fRecent=d.fast_age_s!=null&&d.fast_age_s<3;
+  let pressure=fValid?f.pressure_mbar:r?.pressure_mbar;
+  val("pressure",num(pressure,1),"mbar");
+  $("psi").textContent=Number.isFinite(n(pressure))?(n(pressure)/68.9476).toFixed(3)+" psi · "+(fValid?"Q":"M"):"—";
+  val("duty",num(r?.duty_pct),"%");$("pump").textContent="Pressurizing "+(fValid&&fRecent&&!stopped&&!chosen?"now":"last sample")+": "+(fValid?f.pressurizing==="True"?"YES":"NO":f?"UNKNOWN":r?r.pressurizing==="True"?"YES":"NO":"—");
+  $("qduty").textContent="Observed Q duty (60 s): "+(fast.last_60s_duty_pct==null?"—":num(fast.last_60s_duty_pct,1)+"%");
+  $("faststatus").textContent=fast.target_hz?fast.target_hz+" Hz target · "+(fast.valid_samples??0).toLocaleString()+" valid · "+(fast.invalid_samples??0)+" invalid · "+(fRecent&&!stopped&&!chosen?"live":"last recorded"):"No high-resolution data for this session";
+  $("fastmetrics").textContent="Starts: "+(fast.observed_starts??"—")+" · last complete burst: "+(fast.last_completed_burst_s==null?"—":num(fast.last_completed_burst_s,2)+" s")+" · Q duty: "+(fast.last_60s_duty_pct==null?"—":num(fast.last_60s_duty_pct,1)+"%")+" · coverage "+num(fast.last_60s_coverage_s,1)+" s / 60 s";
+  plot("fastpressure",fastRows,"pressure_mbar","#54c5ed",30,60,false,Math.max(250,3000/(fast.target_hz||10)));
+  plot("fastpump",fastRows.map(r=>({...r,pump_bit:r.pressurizing==="True"?1:0})),"pump_bit","#50d89a",1,60,true,Math.max(250,3000/(fast.target_hz||10)));
   val("temp",num(r?.temp_c),"°C");$("hours").textContent="Lifetime compressor: "+num(r?.compressor_hours,1)+" h";
   let alarms=[];try{alarms=JSON.parse(r?.alarm_codes||"[]")}catch(e){}
   val("alarms",r?alarms.length:"—","");$("alarms").className="value "+(r?alarms.length?"bad":"good":"neutral");$("alarmtext").textContent=r?(alarms.length?alarms.map(a=>alarmNames[a]||("Code "+a)).join(", "):"None reported"):"Unknown";
@@ -150,6 +160,6 @@ function render(d){
   plot("pressureplot",d.trend||rows,"pressure_mbar","#54c5ed",40,d.trend_window_s);plot("dutyplot",d.trend||rows,"duty_pct","#50d89a",100,d.trend_window_s);
 }
 let refreshVersion=0;
-async function refresh(immediate=false){const v=++refreshVersion;clearTimeout(pulse);try{let query=new URLSearchParams({range:chosenRange});if(chosen)query.set("session",chosen);let r=await fetch("/api/status?"+query,{cache:"no-store"});if(!r.ok)throw Error();let data=await r.json();if(v===refreshVersion)render(data)}catch(e){if(v===refreshVersion){$("state").className="status bad";$("state").textContent="DASHBOARD OFFLINE";$("notice").textContent="Dashboard server unavailable. Displayed values may be stale.";$("notice").classList.remove("hidden")}}finally{if(v===refreshVersion)pulse=setTimeout(refresh,chosenRange==="30m"?2000:10000)}}
+async function refresh(immediate=false){const v=++refreshVersion;clearTimeout(pulse);try{let query=new URLSearchParams({range:chosenRange});if(chosen)query.set("session",chosen);let r=await fetch("/api/status?"+query,{cache:"no-store"});if(!r.ok)throw Error();let data=await r.json();if(v===refreshVersion)render(data)}catch(e){if(v===refreshVersion){$("state").className="status bad";$("state").textContent="DASHBOARD OFFLINE";$("notice").textContent="Dashboard server unavailable. Displayed values may be stale.";$("notice").classList.remove("hidden")}}finally{if(v===refreshVersion)pulse=setTimeout(refresh,chosenRange==="30m"?1000:10000)}}
 window.addEventListener("resize",()=>{if(last)render(last)});refresh();
 </script></body></html>

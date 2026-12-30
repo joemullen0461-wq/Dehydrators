@@ -34,7 +34,7 @@ def latest_session(root):
         return None
 
 
-def tail_rows(path):
+def tail_rows(path,limit=360):
     try:
         with path.open("rb") as f:
             header = f.readline()
@@ -52,7 +52,7 @@ def tail_rows(path):
             body = body[:body.rfind(b"\n")+1]
         data = (header+body).decode("utf-8", errors="replace")
         rows = list(csv.DictReader(io.StringIO(data)))
-        return [r for r in rows if r.get("timestamp_utc")][-360:]
+        return [r for r in rows if r.get("timestamp_utc")][-limit:]
     except (OSError, UnicodeError, csv.Error):
         return []
 
@@ -100,6 +100,12 @@ def snapshot(root, sid=None, range_name="30m"):
     rows = tail_rows(p/"telemetry.csv")
     summary = load_json(p/"summary.json", {})
     events = load_json(p/"events.json", [])
+    fast=load_json(p/"fast-summary.json",{}) or {}
+    fast_rows=tail_rows(p/"fast.csv",limit=650)
+    fast_age=None
+    if fast_rows:
+        try: fast_age=max(0,(dt.datetime.now(dt.timezone.utc)-dt.datetime.fromisoformat(fast_rows[-1]["timestamp_utc"])).total_seconds())
+        except (ValueError,TypeError): pass
     age = None
     if rows:
         try:
@@ -108,7 +114,7 @@ def snapshot(root, sid=None, range_name="30m"):
         except (ValueError, TypeError):
             pass
     trend,span=(historical_trend(p/"telemetry.csv",rows[-1]["timestamp_utc"],summary.get("start_utc"),range_name) if rows and range_name in ("6h","24h","all") else (rows,1800))
-    return {"session": p.name, "rows": rows, "trend":trend, "trend_window_s":span, "summary": summary,
+    return {"session": p.name, "rows": rows, "trend":trend, "trend_window_s":span, "summary": summary, "fast":fast, "fast_rows":fast_rows, "fast_age_s":fast_age,
             "events": events[-500:] if isinstance(events,list) else [], "event_count":len(events) if isinstance(events,list) else 0, "age_s": age}
 
 
@@ -139,7 +145,7 @@ def make_handler(logs, station=None):
                 elif url.path in ("/report","/download"):
                     p = session_path(logs,sid) if sid else latest_session(logs)
                     name = "report.txt" if url.path=="/report" else q.get("file",["telemetry.csv"])[0]
-                    if p is None or name not in ("report.txt","telemetry.csv","raw.jsonl","events.json","summary.json"):
+                    if p is None or name not in ("report.txt","telemetry.csv","raw.jsonl","events.json","summary.json","fast.csv","fast-summary.json"):
                         raise ValueError("No matching log")
                     self.send_file(p/name, name if url.path=="/download" else None)
                 else:
@@ -237,12 +243,15 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--logs", type=Path, default=ROOT/"test-logs")
     p.add_argument("--port", type=int, default=8765)
+    p.add_argument("--fast-hz",type=float,default=10,help="Q samples per second for new tests (1–10)")
     p.add_argument("--host", type=ipaddress.IPv4Address, default="192.168.52.9")
     p.add_argument("--kiosk", action="store_true")
     a = p.parse_args()
+    if not 1 <= a.fast_hz <= 10:
+        p.error("fast-hz must be 1–10")
     if not 1 <= a.port <= 65535:
         p.error("port must be between 1 and 65535")
-    station = Station(a.logs,ROOT/"eti_test.py",host=str(a.host))
+    station = Station(a.logs,ROOT/"eti_test.py",host=str(a.host),fast_hz=a.fast_hz)
     server = ThreadingHTTPServer(("127.0.0.1", a.port), make_handler(a.logs,station))
     url = f"http://127.0.0.1:{a.port}"
     print(f"ETI dashboard: {url} | reading {a.logs.resolve()} | Ctrl+C to stop dashboard only.", flush=True)

@@ -13,6 +13,7 @@ import socket
 import time
 import uuid
 from pathlib import Path
+from highres import FAST_FIELDS, FastTrace
 
 ALLOW = frozenset("MRQTIC")
 FIELDS = ("timestamp_utc", "elapsed_s", "valid", "error", "identity",
@@ -34,15 +35,15 @@ class Controller:
         self.index = 0
         self.raw = []
 
-    def query(self, command):
+    def query(self, command, timeout=None):
         if command not in ALLOW or len(command) != 1:
             raise ValueError("Command blocked: read-only allowlist")
-        self.index = (self.index + 1) % 256
+        self.index = self.index % 255 + 1  # avoid zero index on legacy firmware
         request = bytes((0x43, self.index, ord(command)))
         entry = {"command": command, "tx_hex": request.hex(), "rx_hex": None}
         self.raw.append(entry)
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
-            s.settimeout(self.timeout)
+            s.settimeout(self.timeout if timeout is None else timeout)
             s.connect((self.host, self.port))
             s.send(request)
             response = s.recv(2048)
@@ -70,6 +71,22 @@ def quick(p):
         raise ValueError("Unexpected Q payload: " + repr(p))
     code = ord(p[0]) - 0x40
     return dict(pressurizing=bool(code & 2), reluctant=bool(code & 1), q_mode=code >> 2)
+
+
+def fast_sample(controller, start):
+    controller.raw=[]
+    try:
+        payload=controller.query("Q",timeout=.25)
+        q=quick(payload)
+        psi=int(payload[1:])/100
+        row=dict(valid=True,error="",raw_q=payload,pressure_psi=psi,
+                 pressure_mbar=round(psi*68.9475729,3),**q)
+    except (OSError,ValueError) as exc:
+        row=dict(valid=False,error=str(exc))
+    packet=controller.raw[-1] if controller.raw else {}
+    row.update(timestamp_utc=utc(),elapsed_s=round(time.monotonic()-start,3),
+               tx_hex=packet.get("tx_hex"),rx_hex=packet.get("rx_hex"))
+    return row
 
 
 def alarm_codes(p):
@@ -331,6 +348,14 @@ def report(summary):
     lines += [f"Both canisters observed dry during delivery: {summary['both_dry_delivery_observed']}",
               f"Both observed completing regeneration dry: {summary['both_regenerations_observed_dry']}",
               "", summary["limitation"], "No automated pass/fail certification is claimed."]
+    fast=summary.get("high_resolution")
+    if fast:
+        lines += ["","HIGH-RESOLUTION Q OBSERVATIONS",f"Target sample rate: {fast['target_hz']} Hz",
+                  f"Valid / invalid: {fast['valid_samples']} / {fast['invalid_samples']}",
+                  f"Observed pressurization duty: {fast['observed_pressurizing_duty_pct']}%",
+                  f"Observed time: {fast['observed_seconds']} s; pressurizing starts: {fast['observed_starts']}",
+                  f"Complete bursts: {fast['completed_bursts']}; last duration: {fast['last_completed_burst_s']} s",
+                  fast["limitation"]]
     return "\n".join(lines) + "\n"
 
 
@@ -339,6 +364,7 @@ def main():
     p.add_argument("--host", default="192.168.52.9", type=ipaddress.IPv4Address)
     p.add_argument("--port", type=int, default=52091)
     p.add_argument("--interval", type=float, default=5)
+    p.add_argument("--fast-hz", type=float, default=10, help="High-resolution Q reads per second (1–10)")
     p.add_argument("--duration-minutes", type=float, default=0, help="0: run until Ctrl+C")
     p.add_argument("--min-dry-samples", type=int, default=2, help="Observation threshold, not ETI acceptance criterion")
     p.add_argument("--output", type=Path, default=Path("test-logs"))
@@ -346,8 +372,8 @@ def main():
     p.add_argument("--session-id", help=argparse.SUPPRESS)
     p.add_argument("--note", default="", help="Optional operator/test context; stored locally")
     a = p.parse_args()
-    if not 0 < a.port < 65536 or a.interval < 5 or a.duration_minutes < 0 or a.min_dry_samples < 2:
-        p.error("interval >=5 s, duration >=0, min-dry-samples >=2, valid UDP port required")
+    if not 0 < a.port < 65536 or a.interval < 5 or not 1 <= a.fast_hz <= 10 or a.duration_minutes < 0 or a.min_dry_samples < 2:
+        p.error("interval >=5 s, fast-hz 1–10, duration >=0, min-dry-samples >=2, valid UDP port required")
     if not a.name.strip() or len(a.name)>100 or len(a.note)>2000:
         p.error("Test name must be 1–100 characters; notes <=2000")
     if a.session_id and not re.fullmatch(r"\d{8}T\d{6}Z-[0-9a-f]{6}", a.session_id):
@@ -367,67 +393,93 @@ def run(a):
     folder.mkdir(parents=True, exist_ok=False)
     c = Controller(str(a.host), a.port, .65)
     evidence = Evidence(a.interval, a.min_dry_samples)
+    trace=FastTrace(a.fast_hz)
     metadata = dict(start_utc=utc(), host=str(a.host), port=a.port, interval_s=a.interval,
-                    note=a.note, test_name=a.name.strip(), logger_pid=os.getpid(), mode="read-only UDP", stopped_utc=None)
+                    note=a.note, test_name=a.name.strip(), logger_pid=os.getpid(), mode="read-only UDP", stopped_utc=None, fast_hz=a.fast_hz)
     write_atomic(folder/"summary.json", json.dumps({**metadata, **evidence.summary()}, indent=2)+"\n")
     write_atomic(folder/"events.json", "[]\n")
+    write_atomic(folder/"fast-summary.json", json.dumps(trace.summary(),indent=2)+"\n")
     last_sync = start
     signal.signal(signal.SIGTERM, lambda *_: (_ for _ in ()).throw(KeyboardInterrupt()))
     print(f"Logging to {folder.resolve()} | Ctrl+C to finish. NO CONTROL WRITES.", flush=True)
     exit_code = 0
-    with (folder/"telemetry.csv").open("w", newline="", encoding="utf-8") as cf, (folder/"raw.jsonl").open("w", encoding="utf-8") as rf:
-        writer = csv.DictWriter(cf, fieldnames=FIELDS, extrasaction="ignore")
-        writer.writeheader()
-        cf.flush()
+    with (folder/"telemetry.csv").open("w",newline="",encoding="utf-8") as cf, \
+         (folder/"raw.jsonl").open("w",encoding="utf-8") as rf, \
+         (folder/"fast.csv").open("w",newline="",encoding="utf-8") as ff:
+        writer=csv.DictWriter(cf,fieldnames=FIELDS,extrasaction="ignore")
+        fast_writer=csv.DictWriter(ff,fieldnames=FAST_FIELDS,extrasaction="ignore")
+        writer.writeheader();fast_writer.writeheader()
+        cf.flush();ff.flush()
+        next_fast=next_slow=next_fast_summary=start
+        last_slow=-1e9
+        period=1/a.fast_hz
         try:
             while not a.duration_minutes or time.monotonic()-start < a.duration_minutes*60:
-                tick = time.monotonic()
-                try:
-                    row = poll(c)
-                except (OSError, ValueError) as exc:
-                    row = dict(valid=False, error=str(exc))
-                row.update(timestamp_utc=utc(), elapsed_s=round(time.monotonic()-start, 3))
-                frozen = dict(row, alarm_codes=json.dumps(row.get("alarm_codes", [])))
-                writer.writerow(frozen)
-                cf.flush()
-                rf.write(json.dumps({"row": row, "packets": c.raw})+"\n")
-                rf.flush()
-                if time.monotonic()-last_sync >= 60:
-                    os.fsync(cf.fileno())
-                    os.fsync(rf.fileno())
-                    last_sync = time.monotonic()
-                evidence.ingest(row)
-                summary = evidence.summary()
-                write_atomic(folder/"summary.json", json.dumps({**metadata, **summary}, indent=2)+"\n")
-                write_atomic(folder/"report.txt", report({**metadata, **summary}))
-                write_atomic(folder/"events.json", json.dumps(evidence.events, indent=2)+"\n")
-                if row["valid"]:
-                    print(f"{row['timestamp_utc']} | {row['pressure_mbar']:3} mbar | {row['temp_c']:3} C | duty {row['duty_pct']:3}% | "
-                          f"A {CONDITION[row['c1_condition']]}/{USAGE[row['c1_usage']]} | "
-                          f"B {CONDITION[row['c2_condition']]}/{USAGE[row['c2_usage']]} | "
-                          f"pumping={row['pressurizing']} | dry delivery samples: "
-                          f"{summary['canisters'][0]['dry_delivery_samples']}/{summary['canisters'][1]['dry_delivery_samples']} | alarms {row['alarm_codes']}", flush=True)
-                else:
-                    print(f"{row['timestamp_utc']} | INVALID: {row['error']}", flush=True)
-                time.sleep(max(0, a.interval-(time.monotonic()-tick)))
+                now=time.monotonic()
+                if now<next_fast:
+                    time.sleep(next_fast-now)
+                tick=time.monotonic()
+                # Never catch up through a network timeout with a burst of requests.
+                previous=trace.previous
+                frow=fast_sample(c,start)
+                transition=trace.ingest(frow)
+                frow["transition"]=transition
+                fast_writer.writerow(frow);ff.flush()
+                next_fast=max(tick+period,time.monotonic())
+                now=time.monotonic()
+                if now>=next_fast_summary:
+                    write_atomic(folder/"fast-summary.json",json.dumps(trace.summary(),indent=2)+"\n")
+                    next_fast_summary=now+1
+                # Keep the full identity/config/status observation at five seconds.
+                # Also take one full bracketed observation at an observed pump onset
+                # (never more frequently than once a second) to catch brief delivery.
+                onset=(frow.get("valid") and frow.get("pressurizing") and
+                       (not previous or not previous.get("pressurizing")))
+                if now>=next_slow or (onset and now-last_slow>=1):
+                    last_slow=now
+                    if now>=next_slow: next_slow=now+a.interval
+                    try:
+                        row=poll(c)
+                    except (OSError,ValueError) as exc:
+                        row=dict(valid=False,error=str(exc))
+                    row.update(timestamp_utc=utc(),elapsed_s=round(time.monotonic()-start,3))
+                    frozen=dict(row,alarm_codes=json.dumps(row.get("alarm_codes",[])))
+                    writer.writerow(frozen);cf.flush()
+                    rf.write(json.dumps({"row":row,"packets":c.raw})+"\n");rf.flush()
+                    evidence.ingest(row)
+                    summary={**metadata,**evidence.summary(),"high_resolution":trace.summary()}
+                    write_atomic(folder/"summary.json",json.dumps(summary,indent=2)+"\n")
+                    write_atomic(folder/"report.txt",report(summary))
+                    write_atomic(folder/"events.json",json.dumps(evidence.events,indent=2)+"\n")
+                    if row["valid"]:
+                        print(f"{row['timestamp_utc']} | {row['pressure_mbar']:3} mbar | {row['temp_c']:3} C | duty {row['duty_pct']:3}% | "
+                              f"A {CONDITION[row['c1_condition']]}/{USAGE[row['c1_usage']]} | "
+                              f"B {CONDITION[row['c2_condition']]}/{USAGE[row['c2_usage']]} | "
+                              f"Q observed duty {trace.summary()['last_60s_duty_pct']}% | starts {trace.starts} | alarms {row['alarm_codes']}",flush=True)
+                    else:
+                        print(f"{row['timestamp_utc']} | INVALID: {row['error']}",flush=True)
+                if time.monotonic()-last_sync>=60:
+                    for f in (cf,rf,ff):
+                        f.flush();os.fsync(f.fileno())
+                    last_sync=time.monotonic()
         except KeyboardInterrupt:
-            print("\nStopped by operator.", flush=True)
+            print("\nStopped by operator.",flush=True)
         except RuntimeError as exc:
-            print(str(exc), flush=True)
-            exit_code = 2
-            metadata["stop_error"] = str(exc)
+            print(str(exc),flush=True)
+            exit_code=2
+            metadata["stop_error"]=str(exc)
         finally:
-            cf.flush()
-            rf.flush()
-            os.fsync(cf.fileno())
-            os.fsync(rf.fileno())
-            metadata["stopped_utc"] = utc()
-            summary = evidence.summary()
-            write_atomic(folder/"summary.json", json.dumps({**metadata, **summary}, indent=2)+"\n")
-            write_atomic(folder/"report.txt", report({**metadata, **summary}))
-            write_atomic(folder/"events.json", json.dumps(evidence.events, indent=2)+"\n")
-            print(report({**metadata, **summary}), flush=True)
-            print(f"Report: {folder.resolve() / 'report.txt'}", flush=True)
+            for f in (cf,rf,ff):
+                f.flush();os.fsync(f.fileno())
+            metadata["stopped_utc"]=utc()
+            summary={**metadata,**evidence.summary(),"high_resolution":trace.summary()}
+            write_atomic(folder/"summary.json",json.dumps(summary,indent=2)+"\n")
+            write_atomic(folder/"fast-summary.json",json.dumps(trace.summary(),indent=2)+"\n")
+            write_atomic(folder/"report.txt",report(summary))
+            write_atomic(folder/"events.json",json.dumps(evidence.events,indent=2)+"\n")
+            print(report(summary),flush=True)
+            print(f"Report: {folder.resolve() / 'report.txt'}",flush=True)
+
     return exit_code
 
 

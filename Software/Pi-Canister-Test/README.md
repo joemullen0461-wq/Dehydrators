@@ -12,7 +12,7 @@ cd Dehydrators/Software/Pi-Canister-Test
 python3 eti_test.py --host 192.168.52.9 --note "Bench test"
 ```
 
-Use `git pull` from an existing clone instead. Normal operations are read-only UDP. No sudo or extra Python dependencies for the logger. The optional localhost-only dashboard below uses Python's built-in HTTP server. The script polls M/R/Q/I/T/C/M every five seconds, validates command/index and brackets critical status fields; logs invalid observations and breaks regeneration continuity when there is missing/ambiguous data. The actual modified ETI firmware and Pi network have not been tested. A different payload or unsupported query will result in an invalid observation, not an invented result.
+Use `git pull` from an existing clone instead. Normal operations are read-only UDP. No sudo or extra Python dependencies for the logger. The optional localhost-only dashboard below uses Python's built-in HTTP server. The script has a high-resolution Q path (10 Hz target by default) and full M/R/Q/I/T/C/M observations every five seconds plus observed pumping onsets (limited to at most one extra full observation per second). It validates command/index and brackets critical status fields; invalid observations break regeneration continuity. The packet index cycles through 1–255, avoiding zero as a precaution for the eight-bit rollover errors observed on legacy firmware; the cause is not yet verified by raw mismatched response bytes. The actual modified ETI firmware and Pi network have not been tested. A different payload or unsupported query will result in an invalid observation, not an invented result.
 
 ## Practical test
 
@@ -74,3 +74,20 @@ Dashboard HTTP endpoints, start/stop process lifecycle, archive recall, event ge
 The canisters visually fill according to an observed elapsed-service time proxy. Initially the reference is the documented 200-hour preventive service interval; this is **not** a claim that the canister becomes wet after 200 hours. When this test observes a continuous transition into dry service and then wet breakthrough, the shortest matching interval for that same canister becomes a learned time reference for subsequent service periods. Actual capacity varies with incoming moisture, duty and airflow; the observed time proxy is not a physical saturation fraction or guaranteed prediction. Interrupted/unknown starts are not learned, and incomplete service observations are marked as observed minima. A reported wet condition displays 100% of the controller's wet threshold, not 100% water saturation. For a witnessed regeneration start, the nominal 8-hour timer provides a separate percentage capped below 100% until completion; this does not indicate physical dryness or current internal regeneration stage. If there is no suitable observation, the gauge reports unknown. A reported dry return to idle after an observed successful regeneration resets the **service-time** proxy, not measured water content. No prior physical-unit logs are pooled for calibration.
 
 This version continues to use the documented read-only UDP allowlist. It does not operate the ETI's native controls, add a sensor module or certify acceptance.
+
+### High-resolution acquisition (10 Hz target)
+
+Start a **new test** after updating the dashboard and logger. Tests already running keep the previous Python code and their original logs. Stop & Save the running test first, stop the old dashboard process, pull this update, then launch:
+
+```sh
+cd ~/Dehydrators/Software/Pi-Canister-Test
+python3 dashboard.py --kiosk --fast-hz 10
+```
+
+For CLI operation use `python3 eti_test.py --host 192.168.52.9 --name "High resolution test" --fast-hz 10`. The target rate is configurable from 1 to 10 Hz. No overlapping requests; slow queries and timeouts may reduce achieved rate, and the logger does not catch up with bursts. Confirm actual unit response and lower the rate if UDP errors increase. The more frequent Q request is documented read-only; full status and identity checks remain separate. A full bracketed observation is attempted on the onset of an observed pressurization burst to capture canister status during short bursts. The ETI's built-in duty display and raw canister state are retained unmodified.
+
+- `fast.csv`: each Q pressure measurement (native hundredths of psi, converted mbar), pressurization/reluctance flags, timestamp, sequence, raw bytes, validity/error and sampled start/end transitions. Converted mbar decimal places do not improve sensor resolution. No data invented in gaps.
+- `fast-summary.json`: target rate, observed/invalid counts, duration-weighted estimated pressurizing duty, observed seconds, last 60-second coverage/duty, starts and complete burst durations. Gaps are excluded, not counted as off. A partial burst cannot establish its full duration. Q reports air pressurization, not all compressor operation (e.g. purge).
+- Dashboard: rolling 60-second high-resolution pressure and discrete pumping-state plots; native and independently estimated Q duty; observed starts and most recent complete burst. Full-rate CSV remains downloadable. The 30-minute/6-hour/24-hour/whole-test overview still uses regular telemetry.
+
+Fast CSV can grow by roughly 100–200 MB/day at 10 Hz depending on row lengths and achieved rate. Keep adequate SD/free storage for multi-day runs; no automatic deletion. Samples are flushed and periodically synced. Physical Pi/ETI operation at 10 Hz and actual kiosk rendering remain to be verified; automated simulator tests exercise 1-second bursts, dropped samples, sequence rollover, and actual high-rate CSV capture. 18 automated tests passed in development.

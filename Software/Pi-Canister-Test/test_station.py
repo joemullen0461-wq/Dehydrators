@@ -72,11 +72,12 @@ def logger_processes():
 
 
 class Station:
-    def __init__(self, logs, logger, host="192.168.52.9", interval=5):
+    def __init__(self, logs, logger, host="192.168.52.9", interval=5, fast_hz=10):
         self.logs=logs.resolve()
         self.logger=logger.resolve()
         self.host=host
         self.interval=interval
+        self.fast_hz=fast_hz
         self.lock=threading.Lock()
         self.record=self.logs/".active.json"
         self.logs.mkdir(parents=True, exist_ok=True)
@@ -104,7 +105,7 @@ class Station:
             sid=dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")+"-"+uuid.uuid4().hex[:6]
             runner=self.logs/(sid+".runner.log")
             cmd=[sys.executable,str(self.logger),"--host",self.host,"--interval",str(self.interval),
-                 "--output",str(self.logs),"--session-id",sid,"--name",name.strip(),"--note",note]
+                 "--fast-hz",str(self.fast_hz),"--output",str(self.logs),"--session-id",sid,"--name",name.strip(),"--note",note]
             with runner.open("ab") as log:
                 child=subprocess.Popen(cmd,stdin=subprocess.DEVNULL,stdout=log,stderr=subprocess.STDOUT,
                                        start_new_session=True,cwd=str(self.logger.parent))
