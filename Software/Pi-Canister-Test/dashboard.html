@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ETI Canister Test</title>
+<style>
+:root{color-scheme:dark;--bg:#08121b;--panel:#112231;--border:#283c4c;--muted:#93a9bb;--text:#eaf4fc;--cyan:#54c5ed;--green:#50d89a;--amber:#ffc46c;--red:#ff7777}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px system-ui,sans-serif}main{max-width:1800px;margin:auto;padding:18px 24px;display:grid;gap:15px}
+header{display:flex;align-items:center;justify-content:space-between;gap:12px}h1{font-size:clamp(21px,2.3vw,32px);margin:0;letter-spacing:-.04em}h2{font-size:17px;margin:0}h3{font-size:15px;margin:0}.muted,small{color:var(--muted)}.right{text-align:right}.status{display:inline-flex;gap:7px;align-items:center;border:1px solid var(--border);padding:6px 11px;border-radius:9px;font-weight:700}.dot{width:8px;height:8px;border-radius:50%;background:currentColor}.good{color:var(--green)}.warn{color:var(--amber)}.bad{color:var(--red)}.neutral{color:var(--muted)}.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}.card{border:1px solid var(--border);border-radius:12px;background:var(--panel);padding:14px 16px;min-width:0}.value{font-size:clamp(25px,3.2vw,48px);font-weight:750;letter-spacing:-.06em;font-variant-numeric:tabular-nums;line-height:1.1;margin-top:7px}.unit{font-size:.48em;color:var(--muted);letter-spacing:0;font-weight:500}.label{font-size:12px;letter-spacing:.09em;text-transform:uppercase;color:var(--muted);font-weight:650}.cans{display:grid;grid-template-columns:1fr 1fr;gap:12px}.can{display:grid;grid-template-columns:72px 1fr;gap:17px;min-height:180px;align-items:center}.tank{height:136px;border:2px solid var(--border);border-radius:28px 28px 20px 20px;background:#0b1824;position:relative;display:grid;place-items:center;color:var(--muted)}.tank:before{content:"";position:absolute;top:-9px;left:25%;width:50%;height:9px;background:currentColor;border-radius:4px 4px 0 0}.tank.active{color:var(--cyan);border-color:var(--cyan)}.tank.ready{color:var(--green);border-color:var(--green)}.tank.regen{color:var(--amber);border-color:var(--amber)}.tank.failed{color:var(--red);border-color:var(--red)}.tank svg{width:34px;opacity:.9}.canhead{display:flex;justify-content:space-between;gap:8px;align-items:center;flex-wrap:wrap}.mode{font-size:clamp(19px,2vw,28px);font-weight:750;margin:8px 0 4px}.line{display:flex;justify-content:space-between;gap:12px;border-top:1px solid var(--border);padding:7px 0 0;margin-top:7px}.line span:first-child{color:var(--muted)}.graphs{display:grid;grid-template-columns:1.45fr 1fr;gap:12px}.plot{height:clamp(115px,16vh,230px);width:100%;display:block;margin-top:6px}.foot{display:flex;justify-content:space-between;gap:12px;align-items:center;flex-wrap:wrap;font-size:12px}.foot a{color:var(--cyan);text-decoration:none;border:1px solid var(--border);padding:7px 9px;border-radius:7px}.foot a:hover{background:#253b4d}.notice{border-left:3px solid var(--amber);padding:6px 10px;background:#211f1e;font-size:13px;color:var(--amber)}.hidden{display:none}.support{font-size:12px;margin-top:4px}.events{display:grid;gap:6px}.event{display:flex;justify-content:space-between;gap:14px;font-size:13px;padding:6px 0;border-bottom:1px solid var(--border)}.event:last-child{border:0}
+@media(max-width:800px){main{padding:12px;gap:10px}.stats{grid-template-columns:repeat(2,1fr)}.cans{grid-template-columns:1fr}.graphs{grid-template-columns:1fr}.tank{height:108px}.can{min-height:140px}.foot{font-size:11px}}
+</style></head><body><main>
+<header><div><h1>ETI Canister Test</h1><div id="identity" class="muted">Waiting for logger</div></div><div class="right"><div id="state" class="status warn"><span class="dot"></span><span>WAITING</span></div><div id="time" class="support muted">—</div></div></header>
+<div id="notice" class="notice">Waiting for a telemetry session. Start the read-only logger.</div>
+<section class="stats">
+<div class="card"><div class="label">Discharge pressure</div><div id="pressure" class="value">—</div><small id="psi">—</small></div>
+<div class="card"><div class="label">Compressor duty</div><div id="duty" class="value">—</div><small id="pump">Pressurizing: —</small></div>
+<div class="card"><div class="label">Enclosure temperature</div><div id="temp" class="value">—</div><small id="hours">Lifetime compressor: —</small></div>
+<div class="card"><div class="label">Active alarms</div><div id="alarms" class="value">—</div><small id="alarmtext">—</small></div>
+</section>
+<section class="cans" id="canisters"></section>
+<section class="graphs"><div class="card"><h2>Pressure <small>mbar · last 30 min</small></h2><canvas id="pressureplot" class="plot"></canvas></div><div class="card"><h2>Compressor duty <small>% · last 30 min</small></h2><canvas id="dutyplot" class="plot"></canvas></div></section>
+<section class="card"><div class="canhead"><h2>Test evidence</h2><span id="evidence" class="neutral">Not demonstrated</span></div><div id="events" class="events"><small>Waiting for observed transitions.</small></div></section>
+<footer class="foot"><span id="session" class="muted">No session</span><span class="muted">Read-only controller indications · No numeric dew point or saturation data</span><a href="/report" target="_blank" rel="noopener">Open test report</a></footer>
+</main>
+<script>
+"use strict";
+const $=id=>document.getElementById(id), esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const valid=r=>r&&r.valid==="True", n=v=>v===""||v==null?NaN:Number(v), num=(v,d=0)=>Number.isFinite(n(v))?n(v).toFixed(d):"—";
+const names={O:"Dry / ready",F:"Wet",U:"Unknown",D:"Failed"}, uses={I:"Idle",U:"In service",R:"Regenerating"};
+const alarmNames={1:"Low pressure",2:"High pressure",3:"High duty",4:"High temperature",5:"Low temperature",7:"Can 1 heating",8:"Can 1 cooling",9:"Can 2 heating",10:"Can 2 cooling",11:"Unable to pressurize",12:"Dew point",14:"Communication",15:"Can 1 thermistor",16:"Can 2 thermistor",17:"Ambient thermistor",18:"Overpressure",19:"Calibration memory",20:"Pressure limits memory",21:"Short cycling",22:"Pump shutdown"};
+function val(id,v,unit){$(id).innerHTML=esc(v)+(unit?' <span class="unit">'+esc(unit)+'</span>':"")}
+function ageText(s){return s==null?"—":Math.round(s)+" s ago"}
+function duration(seconds){if(!Number.isFinite(seconds)||seconds<0)return "—";let m=Math.floor(seconds/60);return Math.floor(m/60)+"h "+String(m%60).padStart(2,"0")+"m"}
+function renderCan(i,row,sum,events){
+  let c=(sum.canisters||[])[i-1]||{}, cond=row?.["c"+i+"_condition"], use=row?.["c"+i+"_usage"], mode=uses[use]||"Unknown", condition=names[cond]||"Unknown";
+  let tank=cond==="D"?"failed":use==="R"?"regen":use==="U"?"active":cond==="O"?"ready":"";
+  let ev=events.filter(e=>e.canister===i).reverse().find(e=>["regeneration start observed","regeneration end observed","already regenerating; start unknown","regeneration interrupted by observation gap"].includes(e.event));
+  let regen=use==="R"?(ev?.event==="regeneration start observed"?duration((Date.parse(row.timestamp_utc)-Date.parse(ev.timestamp_utc))/1000)+" observed":"Start not observed"):c.regeneration_dry_completion_observed?"Dry completion observed":"Not observed";
+  const fault=c.status==="FAULT OBSERVED", dry=c.status==="DRY DELIVERY OBSERVED";
+  let cls=cond==="O"?"good":cond==="D"?"bad":cond==="F"?"warn":"neutral";
+  return '<article class="card can"><div class="tank '+tank+'"><svg viewBox="0 0 32 40" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M16 3C11 11 5 16 5 24a11 11 0 0 0 22 0C27 16 21 11 16 3Z"/><path d="M10 25c0 4 2 7 5 8" stroke-linecap="round"/></svg></div><div><div class="canhead"><h2>Canister '+(i===1?"A":"B")+'</h2><span class="'+cls+'">'+esc(condition)+'</span></div><div class="mode">'+esc(mode)+'</div><div class="line"><span>Dry delivery evidence</span><b class="'+(fault?"bad":dry?"good":"neutral")+'">'+esc(fault?"Fault observed":dry?"Observed":"Not demonstrated")+'</b></div><div class="line"><span>Dry pumping samples</span><b>'+esc(c.dry_delivery_samples??0)+'</b></div><div class="line"><span>Regeneration</span><b>'+esc(regen)+'</b></div></div></article>';
+}
+function plot(id,rows,key,color,maxHint){
+  let canvas=$(id), rect=canvas.getBoundingClientRect(), scale=window.devicePixelRatio||1, W=Math.max(10,rect.width), H=Math.max(10,rect.height);
+  canvas.width=W*scale;canvas.height=H*scale;let ctx=canvas.getContext("2d");ctx.scale(scale,scale);ctx.font="11px system-ui";ctx.lineWidth=1;
+  let data=rows.map(r=>({x:Date.parse(r.timestamp_utc),y:valid(r)?n(r[key]):NaN})).filter(p=>Number.isFinite(p.x));let latest=data.at(-1)?.x||Date.now();let lo=latest-30*60*1000;data=data.filter(p=>p.x>=lo);
+  let max=Math.max(maxHint,...data.filter(p=>Number.isFinite(p.y)).map(p=>p.y));max=Math.ceil(max/(key==="duty_pct"?25:10))*(key==="duty_pct"?25:10);
+  const padL=34,padR=10,padT=8,padB=23,gw=W-padL-padR,gh=H-padT-padB;
+  ctx.strokeStyle="#28404f";ctx.fillStyle="#93a9bb";ctx.textAlign="right";ctx.textBaseline="middle";
+  for(let i=0;i<=4;i++){let y=padT+i*gh/4;ctx.beginPath();ctx.moveTo(padL,y);ctx.lineTo(W-padR,y);ctx.stroke();ctx.fillText((max*(1-i/4)).toFixed(0),padL-6,y)}
+  ctx.textAlign="left";ctx.fillText("-30m",padL,H-9);ctx.textAlign="right";ctx.fillText("Latest",W-padR,H-9);
+  ctx.strokeStyle=color;ctx.lineWidth=2;ctx.beginPath();let prev=null;
+  for(let p of data){if(!Number.isFinite(p.y)){prev=null;continue}let x=padL+(p.x-lo)/(30*60*1000)*gw,y=padT+gh-p.y/max*gh;
+    if(!prev||p.x-prev.x>15000)ctx.moveTo(x,y);else ctx.lineTo(x,y);prev=p;
+  }ctx.stroke();
+  if(!data.some(p=>Number.isFinite(p.y))){ctx.textAlign="center";ctx.fillText("Waiting for valid data",W/2,H/2)}
+}
+let last=null;
+function render(d){
+  last=d;let rows=d.rows||[],row=rows.at(-1),s=d.summary||{},events=d.events||[],interval=s.interval_s||5,stale=d.age_s==null||d.age_s>Math.max(20,interval*3),stopped=!!s.stopped_utc;
+  let state=!row?"WAITING":stopped?"TEST STOPPED":stale?"STALE":valid(row)?"LIVE":"INVALID SAMPLE", color=state==="LIVE"?"good":state==="INVALID SAMPLE"?"bad":"warn";
+  $("state").className="status "+color;$("state").innerHTML='<span class="dot"></span><span>'+state+'</span>';
+  $("identity").textContent=s.identity||row?.identity||"Waiting for logger";
+  $("time").textContent=row?new Date(row.timestamp_utc).toLocaleTimeString()+" · "+ageText(d.age_s):"—";
+  let notice=!row?"Waiting for a telemetry session. Start the read-only logger.":stopped?"Session completed. Last logged values displayed.":stale?"No recent telemetry. Last logged values displayed.":!valid(row)?"Observation invalid: "+(row.error||"Unknown error"):"";
+  $("notice").textContent=notice;$("notice").classList.toggle("hidden",!notice);
+  let r=valid(row)?row:null;val("pressure",num(r?.pressure_mbar),"mbar");$("psi").textContent=Number.isFinite(n(r?.pressure_mbar))?(n(r.pressure_mbar)/68.9476).toFixed(3)+" psi":"—";
+  val("duty",num(r?.duty_pct),"%");$("pump").textContent="Pressurizing now: "+(r?r.pressurizing==="True"?"YES":"NO":"—");
+  val("temp",num(r?.temp_c),"°C");$("hours").textContent="Lifetime compressor: "+num(r?.compressor_hours,1)+" h";
+  let alarms=[];try{alarms=JSON.parse(r?.alarm_codes||"[]")}catch(e){}
+  val("alarms",r?alarms.length:"—","");$("alarms").className="value "+(r?alarms.length?"bad":"good":"neutral");$("alarmtext").textContent=r?(alarms.length?alarms.map(a=>alarmNames[a]||("Code "+a)).join(", "):"None reported"):"Unknown";
+  $("canisters").innerHTML=renderCan(1,r,s,events)+renderCan(2,r,s,events);
+  $("evidence").textContent=s.both_dry_delivery_observed?"Both observed delivering dry air": "Both dry delivery not yet demonstrated";$("evidence").className=s.both_dry_delivery_observed?"good":"neutral";
+  $("events").innerHTML=events.length?events.slice(-3).reverse().map(e=>'<div class="event"><span>Canister '+(e.canister===1?"A":"B")+' · '+esc(e.event)+(e.observed_duration_s!=null?" · "+duration(e.observed_duration_s):"")+'</span><span class="muted">'+esc(new Date(e.timestamp_utc).toLocaleTimeString())+'</span></div>').join(""):'<small>Waiting for observed transitions.</small>';
+  $("session").textContent=d.session?"Session "+d.session+" · "+(s.valid_samples??0)+" valid samples":"No session";
+  plot("pressureplot",rows,"pressure_mbar","#54c5ed",40);plot("dutyplot",rows,"duty_pct","#50d89a",100);
+}
+async function refresh(){try{let r=await fetch("/api/status",{cache:"no-store"});if(!r.ok)throw Error();render(await r.json())}catch(e){$("state").className="status bad";$("state").textContent="DASHBOARD OFFLINE";$("notice").textContent="Dashboard server unavailable. Displayed values may be stale.";$("notice").classList.remove("hidden")}finally{setTimeout(refresh,2000)}}
+window.addEventListener("resize",()=>{if(last)render(last)});refresh();
+</script></body></html>
