@@ -4,7 +4,7 @@ ETI ADH NETCOM / NEMA diagnostic reference and monitoring software archive.
 
 ## Scope (2026-12-30)
 
-Preserve the existing monitor versions, manufacturer documentation, protocol findings and bench-test lessons. The proposed standalone smart pneumatic load/humidity module, humidity conditioning chamber, external sensor acquisition and automated load control are **out of scope**. They are documented as deferred concepts only; no hardware, new firmware, Pi application, or automated acceptance tester is being built in this revision.
+Preserve the existing monitor versions, manufacturer documentation, protocol findings and bench-test lessons. The proposed standalone smart pneumatic load/humidity module, humidity conditioning chamber, external sensor acquisition and automated load control are **out of scope**. They are documented as deferred concepts only. Scope clarification: a small read-only Raspberry Pi logger using existing ETI telemetry and bench plumbing is in scope; no external hardware, firmware modification or automatic control/acceptance certification.
 
 ## Repository contents
 
@@ -12,6 +12,7 @@ Preserve the existing monitor versions, manufacturer documentation, protocol fin
 - [Controller interface reference](Docs/ETI-Interface-Reference.md) — documented serial, UDP, HTTP and SNMP capabilities and limitations.
 - [Canister and bench-test notes](Docs/Canister-and-Bench-Test-Notes.md) — humidity, duty, regeneration, independent measurements and scope decision.
 - [Monitor archive](Software/README.md) — original Windows PowerShell/WPF V1–V4 ZIP packages with hashes and usage notes.
+- [Pi canister test logger](Software/Pi-Canister-Test/README.md) — read-only UDP evidence logging and human-readable report.
 - [V4 source](Software/V4/) — extracted latest historical monitor source for inspection, unchanged from the ZIP.
 
 The existing software is a diagnostic aid, not a certified safety or acceptance system. No new equipment tests were performed for this archive. Verify model/firmware and actual behavior before relying on reported data. Keep the equipment network isolated; do not expose the controller web interface to the public Internet.

@@ -1,6 +1,6 @@
 # Canister performance and bench-test notes
 
-Decision recorded 2026-12-30: preserve this research; **the external smart test module is beyond current scope and will not be built**. No new hardware, automated acceptance process or sensor integration is authorized by this note.
+Decision recorded 2026-12-30: preserve this research; **the external smart test module is beyond current scope and will not be built**. No new hardware, automated acceptance process or sensor integration is authorized by this note. Scope clarification: the [read-only Pi test logger](../Software/Pi-Canister-Test/README.md) records existing ETI telemetry and is in scope.
 
 ## Physical operation
 The compressor draws ambient air into the dryer and routes it through the active aluminium-oxide desiccant canister. Dry compressed air is delivered to the waveguide; the compressor cycles according to demand/pressure. The waveguide is not normally a return-air source. A bleed valve or leakage causes demand and permits air exchange. The alternate canister may be regenerating or idle/ready.
