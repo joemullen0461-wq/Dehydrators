@@ -10,6 +10,12 @@ import os
 import shutil
 import subprocess
 import threading
+import tempfile
+import zipfile
+import stat
+import math
+import time
+from contextlib import ExitStack
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit, parse_qs
@@ -57,13 +63,20 @@ def tail_rows(path,limit=360):
         return []
 
 
-def historical_trend(path, latest_utc, start_utc, range_name):
+def auto_window(elapsed):
+    """Expand on readable boundaries; retain the complete observed test."""
+    for span in (60,120,300,600,900,1800,3600,7200,21600,43200,86400,172800,259200,604800):
+        if elapsed <= span: return span
+    return math.ceil(elapsed/604800)*604800
+
+
+def historical_trend(path, latest_utc, start_utc, range_name, window=None):
     """Downsample in time buckets, retaining both pressure and duty extrema."""
     durations={"6h":21600,"24h":86400,"all":None}
     try:
         end=dt.datetime.fromisoformat(latest_utc).timestamp()
         start=(dt.datetime.fromisoformat(start_utc).timestamp() if start_utc else end-1800)
-        span=durations[range_name] or max(60,end-start)
+        span=window or durations[range_name] or max(60,end-start)
         cutoff=end-span
         width=max(1,span/300)
         buckets={}
@@ -93,7 +106,7 @@ def historical_trend(path, latest_utc, start_utc, range_name):
         return [],1800
 
 
-def snapshot(root, sid=None, range_name="30m"):
+def snapshot(root, sid=None, range_name="auto", trend_cache=None):
     p = session_path(root, sid) if sid else latest_session(root)
     if p is None:
         return {"session": None, "rows": [], "summary": {}, "events": [], "age_s": None}
@@ -113,13 +126,47 @@ def snapshot(root, sid=None, range_name="30m"):
             age = max(0, (dt.datetime.now(dt.timezone.utc)-timestamp).total_seconds())
         except (ValueError, TypeError):
             pass
-    trend,span=(historical_trend(p/"telemetry.csv",rows[-1]["timestamp_utc"],summary.get("start_utc"),range_name) if rows and range_name in ("6h","24h","all") else (rows,1800))
+    span=1800
+    trend=rows
+    if rows:
+        try:
+            start=summary.get("start_utc")
+            if not start:
+                with (p/"telemetry.csv").open(newline="",encoding="utf-8") as f:
+                    start=next(csv.DictReader(f),{}).get("timestamp_utc")
+            first=dt.datetime.fromisoformat(start or rows[0]["timestamp_utc"]).timestamp()
+            end=dt.datetime.fromisoformat(rows[-1]["timestamp_utc"]).timestamp()
+            if range_name=="auto":
+                span=auto_window(max(0,end-first))
+            elif range_name=="all":
+                span=max(60,end-first)
+            else:
+                span={"30m":1800,"6h":21600,"24h":86400}.get(range_name,1800)
+            # Tail is enough if it reaches the left side of the requested view.
+            tail_start=dt.datetime.fromisoformat(rows[0]["timestamp_utc"]).timestamp()
+            if tail_start>max(first,end-span)+0.01:
+                key=(p.name,range_name,0 if range_name=="all" else span)
+                cached=trend_cache.get(key) if trend_cache is not None else None
+                now=time.monotonic()
+                if cached and now-cached[0]<15:
+                    old=cached[1]
+                else:
+                    old,_=historical_trend(p/"telemetry.csv",rows[-1]["timestamp_utc"],summary.get("start_utc"),range_name,span)
+                    if trend_cache is not None:
+                        # Keep bounded memory for many recalled tests/ranges.
+                        if len(trend_cache)>=12: trend_cache.clear()
+                        trend_cache[key]=(now,old)
+                merged={r["timestamp_utc"]:r for r in old+rows}
+                trend=sorted(merged.values(),key=lambda r:r["timestamp_utc"])
+        except (OSError,ValueError,TypeError,KeyError):
+            pass
     return {"session": p.name, "rows": rows, "trend":trend, "trend_window_s":span, "summary": summary, "fast":fast, "fast_rows":fast_rows, "fast_age_s":fast_age,
             "events": events[-500:] if isinstance(events,list) else [], "event_count":len(events) if isinstance(events,list) else 0, "age_s": age}
 
 
 def make_handler(logs, station=None):
     station = station or Station(logs, ROOT/"eti_test.py")
+    trend_cache = {}
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
             url = urlsplit(self.path)
@@ -129,7 +176,7 @@ def make_handler(logs, station=None):
                 if url.path == "/":
                     self.send(200, "text/html; charset=utf-8", (ROOT/"dashboard.html").read_bytes())
                 elif url.path == "/api/status":
-                    data = snapshot(logs, sid, q.get("range",["30m"])[0])
+                    data = snapshot(logs, sid, q.get("range",["auto"])[0],trend_cache)
                     data["active"] = station.active()
                     aid=data["active"].get("id") if data["active"].get("running") else None
                     if aid and aid!=data.get("session"):
@@ -142,6 +189,26 @@ def make_handler(logs, station=None):
                     data["sessions"] = sessions(logs)
                     data["disk_free_bytes"] = shutil.disk_usage(logs).free
                     self.send_json(200,data)
+                elif url.path == "/api/sessions":
+                    self.send_json(200,station.inventory())
+                elif url.path == "/export":
+                    if not sid: raise ValueError("Choose a saved test.")
+                    # Open only regular session files while protected by the lock.
+                    # Compress outside the lock so another test can still be stopped.
+                    with ExitStack() as files, tempfile.TemporaryFile(dir=logs) as out:
+                        with station.lock:
+                            p=session_path(logs,sid)
+                            station._protect(sid)
+                            entries=[]
+                            for f in sorted(p.iterdir()):
+                                if stat.S_ISREG(f.lstat().st_mode):
+                                    entries.append((p.name+"/"+f.name,files.enter_context(f.open("rb"))))
+                        with zipfile.ZipFile(out,"w",compression=zipfile.ZIP_DEFLATED,compresslevel=3) as z:
+                            for name,source in entries:
+                                with z.open(name,"w",force_zip64=True) as dest:
+                                    shutil.copyfileobj(source,dest,1024*1024)
+                        out.seek(0)
+                        self.send_open_file(out,sid+".zip","application/zip")
                 elif url.path in ("/report","/download"):
                     p = session_path(logs,sid) if sid else latest_session(logs)
                     name = "report.txt" if url.path=="/report" else q.get("file",["telemetry.csv"])[0]
@@ -168,6 +235,14 @@ def make_handler(logs, station=None):
                     self.send_json(200,station.start(body.get("name"),body.get("note","")))
                 elif self.path=="/api/stop":
                     self.send_json(200,station.stop())
+                elif self.path=="/api/rename":
+                    self.send_json(200,station.rename(body.get("id"),body.get("name")))
+                elif self.path=="/api/delete":
+                    self.send_json(200,station.remove(body.get("id"),body.get("confirm")))
+                elif self.path=="/api/restore":
+                    self.send_json(200,station.restore(body.get("id")))
+                elif self.path=="/api/purge":
+                    self.send_json(200,station.purge(body.get("id"),body.get("confirm")))
                 else:
                     self.send_json(404,{"error":"Unknown action"})
             except (ValueError,OSError,TypeError) as e:
@@ -178,23 +253,26 @@ def make_handler(logs, station=None):
 
         def send_file(self,path,attachment):
             with path.open("rb") as f:
-                size=os.fstat(f.fileno()).st_size
-                self.send_response(200)
-                self.send_header("Content-Type","text/plain; charset=utf-8")
-                self.send_header("Cache-Control","no-store")
-                self.send_header("Content-Length",str(size))
-                self.send_header("X-Content-Type-Options","nosniff")
-                if attachment:
-                    self.send_header("Content-Disposition",'attachment; filename="'+attachment+'"')
-                self.end_headers()
-                try:
-                    while size:
-                        chunk=f.read(min(size,65536))
-                        if not chunk: break
-                        self.wfile.write(chunk)
-                        size-=len(chunk)
-                except (BrokenPipeError,ConnectionResetError):
-                    pass
+                self.send_open_file(f,attachment,"text/plain; charset=utf-8")
+
+        def send_open_file(self,f,attachment,content_type):
+            size=os.fstat(f.fileno()).st_size
+            self.send_response(200)
+            self.send_header("Content-Type",content_type)
+            self.send_header("Cache-Control","no-store")
+            self.send_header("Content-Length",str(size))
+            self.send_header("X-Content-Type-Options","nosniff")
+            if attachment:
+                self.send_header("Content-Disposition",'attachment; filename="'+attachment+'"')
+            self.end_headers()
+            try:
+                while size:
+                    chunk=f.read(min(size,65536))
+                    if not chunk: break
+                    self.wfile.write(chunk)
+                    size-=len(chunk)
+            except (BrokenPipeError,ConnectionResetError):
+                pass
 
         def send(self, status, content_type, data):
             self.send_response(status)

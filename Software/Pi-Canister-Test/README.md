@@ -62,6 +62,14 @@ The dashboard automatically selects the latest timestamped test folder, renders 
 
 Dashboard HTTP endpoints, start/stop process lifecycle, archive recall, event generation and wet/regen time-estimate logic were tested locally (14 tests). JavaScript syntax checked; the actual Pi kiosk renderer and newly added workflow have not been hardware-tested.
 
+### HDMI console and test manager
+
+The HDMI console uses two horizontal animated vessels between compact pressure, enclosure temperature, compressor-duty and alarm tiles. The live pressure and pressurizing charts retain a 60-second view. Historical pressure and duty charts default to Auto scale: the time window grows to cover the complete test, with pressure extrema retained by downsampling. The pressure axis adapts to the observed range, while percent duty retains its full scale. Fixed 30-minute, 6-hour, 24-hour and whole-test views remain available. The display polls once per second; older trend scans are cached for up to 15 seconds, independently of the 10 Hz target acquisition.
+
+Manage tests opens saved sessions and Trash with search, storage size, sample counts, recall, display-name rename, and all-files ZIP export of inactive sessions. A rename preserves the report's original recorded name. Delete moves a session into local recoverable Trash; Restore brings it back, and Delete permanently frees its space after separate confirmation. Running tests are protected server-side; an untracked legacy logger blocks changes to sessions until it stops. ZIP compression needs temporary free disk space. Test records and Trash remain local, never in Git.
+
+This revision changes the dashboard server as well as its HTML. Pull the update and restart only the dashboard process (not the detached logger); refresh the already-open kiosk. Existing tests keep their acquisition settings. Verify the actual HDMI layout on the Pi.
+
 ### Named test workflow
 
 1. Enter a test name or ticket and press **Start test**. A new timestamped local directory is created and records start time, name and ETI identity. A duplicate logger is blocked; a previous terminal logger must be stopped first.

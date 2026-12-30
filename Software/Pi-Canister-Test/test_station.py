@@ -4,6 +4,8 @@ import json
 import os
 import re
 import signal
+import shutil
+import stat
 import subprocess
 import sys
 import threading
@@ -35,19 +37,31 @@ def session_path(root, sid):
     return path
 
 
-def sessions(root):
-    if not root.is_dir():
+def session_info(p, include_size=False):
+    s = read_json(p/"summary.json", {}) or {}
+    if not isinstance(s, dict): s = {}
+    original = s.get("test_name") or s.get("note") or p.name
+    alias = read_json(p/"display-name.json", {}) or {}
+    name = alias.get("name") if isinstance(alias, dict) else None
+    info = dict(id=p.name, name=name or original, original_name=original,
+                start_utc=s.get("start_utc"), stopped_utc=s.get("stopped_utc"),
+                identity=s.get("identity"), valid_samples=s.get("valid_samples",0))
+    if include_size:
+        size = 0
+        for f in p.iterdir():
+            try:
+                st = f.lstat()
+                if stat.S_ISREG(st.st_mode): size += st.st_size
+            except OSError: pass
+        info["size_bytes"] = size
+    return info
+
+
+def sessions(root, include_size=False):
+    if not root.is_dir() or root.is_symlink():
         return []
-    output = []
-    for p in sorted(root.iterdir(), reverse=True):
-        if not p.is_dir() or p.is_symlink() or SESSION.fullmatch(p.name) is None:
-            continue
-        s = read_json(p/"summary.json", {}) or {}
-        if not isinstance(s, dict): s = {}
-        output.append(dict(id=p.name, name=s.get("test_name") or s.get("note") or p.name,
-                           start_utc=s.get("start_utc"), stopped_utc=s.get("stopped_utc"),
-                           identity=s.get("identity"), valid_samples=s.get("valid_samples",0)))
-    return output
+    return [session_info(p,include_size) for p in sorted(root.iterdir(),reverse=True)
+            if p.is_dir() and not p.is_symlink() and SESSION.fullmatch(p.name)]
 
 
 def proc_args(pid):
@@ -80,6 +94,7 @@ class Station:
         self.fast_hz=fast_hz
         self.lock=threading.Lock()
         self.record=self.logs/".active.json"
+        self.trash=self.logs/".trash"
         self.logs.mkdir(parents=True, exist_ok=True)
 
     def active(self):
@@ -117,6 +132,66 @@ class Station:
                 raise
             threading.Thread(target=child.wait,daemon=True).start()
             return {"id":sid,"name":name.strip(),"pid":child.pid}
+
+    def inventory(self):
+        with self.lock:
+            return {"sessions":sessions(self.logs,True), "trash":sessions(self.trash,True),
+                    "active":self.active(), "disk_free_bytes":shutil.disk_usage(self.logs).free}
+
+    def _protect(self, sid):
+        a = self.active()
+        if a.get("running") and (not a.get("managed") or a.get("id")==sid):
+            raise ValueError("Running test protected. Stop the logger before changing this test.")
+
+    def _trash_root(self):
+        if self.trash.is_symlink():
+            raise ValueError("Invalid trash directory")
+        self.trash.mkdir(exist_ok=True)
+        return self.trash
+
+    def rename(self, sid, name):
+        if not isinstance(name,str) or not name.strip() or len(name)>100:
+            raise ValueError("Enter a test name (1–100 characters).")
+        with self.lock:
+            p=session_path(self.logs,sid)
+            self._protect(sid)
+            # Display alias only: preserve original recorded evidence and test identity.
+            atomic_json(p/"display-name.json", {"name":name.strip()})
+            return session_info(p)
+
+    def remove(self, sid, confirmed):
+        if confirmed != sid:
+            raise ValueError("Deletion requires confirmation.")
+        with self.lock:
+            p=session_path(self.logs,sid)
+            self._protect(sid)
+            trash=self._trash_root()
+            dest=trash/sid
+            if dest.exists() or dest.is_symlink():
+                raise ValueError("This test is already present in Trash.")
+            p.rename(dest)
+            return {"id":sid,"message":"Moved to Trash."}
+
+    def restore(self, sid):
+        with self.lock:
+            p=session_path(self._trash_root(),sid)
+            self._protect(sid)
+            dest=self.logs/sid
+            if dest.exists() or dest.is_symlink():
+                raise ValueError("A test with that ID already exists.")
+            p.rename(dest)
+            return {"id":sid,"message":"Test restored."}
+
+    def purge(self, sid, confirmed):
+        if confirmed != sid:
+            raise ValueError("Permanent deletion requires confirmation.")
+        with self.lock:
+            p=session_path(self._trash_root(),sid)
+            self._protect(sid)
+            shutil.rmtree(p)
+            runner=self.logs/(sid+".runner.log")
+            if runner.is_file() and not runner.is_symlink(): runner.unlink()
+            return {"id":sid,"message":"Test permanently deleted."}
 
     def stop(self):
         with self.lock:
