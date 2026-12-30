@@ -20,7 +20,7 @@ class TestDashboard(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             root=Path(d)
             (root/"20261229T010000Z-old").mkdir()
-            p=root/"20261230T010000Z-test"
+            p=root/"20261230T010000Z-abcdef"
             p.mkdir()
             with (p/"telemetry.csv").open("w",newline="") as f:
                 w=csv.DictWriter(f,fieldnames=FIELDS)
@@ -45,6 +45,11 @@ class TestDashboard(unittest.TestCase):
                     self.assertIn(b"ETI Canister Test",urllib.request.urlopen(url,timeout=2).read())
                     self.assertEqual(json.load(urllib.request.urlopen(url+"/api/status",timeout=2))["summary"]["identity"],"test;123")
                     self.assertIn(b"Controller evidence only",urllib.request.urlopen(url+"/report",timeout=2).read())
+                    self.assertIn(b"pressure_mbar",urllib.request.urlopen(url+"/download?file=telemetry.csv&session="+p.name,timeout=2).read())
+                    req=urllib.request.Request(url+"/api/start",data=b'{"name":"blocked"}',headers={"Content-Type":"application/json"},method="POST")
+                    with self.assertRaises(urllib.error.HTTPError) as err:
+                        urllib.request.urlopen(req,timeout=2)
+                    self.assertEqual(err.exception.code,403)
                 finally:
                     server.shutdown()
                     t.join()

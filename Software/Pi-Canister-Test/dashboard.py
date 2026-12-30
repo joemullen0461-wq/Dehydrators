@@ -4,6 +4,7 @@ import argparse
 import csv
 import datetime as dt
 import io
+import ipaddress
 import json
 import os
 import shutil
@@ -11,6 +12,8 @@ import subprocess
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import urlsplit, parse_qs
+from test_station import Station, sessions, session_path
 
 ROOT = Path(__file__).resolve().parent
 MAX_TAIL = 500_000
@@ -54,8 +57,44 @@ def tail_rows(path):
         return []
 
 
-def snapshot(root):
-    p = latest_session(root)
+def historical_trend(path, latest_utc, start_utc, range_name):
+    """Downsample in time buckets, retaining both pressure and duty extrema."""
+    durations={"6h":21600,"24h":86400,"all":None}
+    try:
+        end=dt.datetime.fromisoformat(latest_utc).timestamp()
+        start=(dt.datetime.fromisoformat(start_utc).timestamp() if start_utc else end-1800)
+        span=durations[range_name] or max(60,end-start)
+        cutoff=end-span
+        width=max(1,span/300)
+        buckets={}
+        with path.open(newline="",encoding="utf-8") as f:
+            for row in csv.DictReader(f):
+                try:
+                    t=dt.datetime.fromisoformat(row["timestamp_utc"]).timestamp()
+                    if t < cutoff: continue
+                    bucket=int((t-cutoff)/width)
+                    b=buckets.setdefault(bucket,{})
+                    if row.get("valid")!="True":
+                        b.setdefault("invalid",row)
+                        continue
+                    b.setdefault("first",row)
+                    b["last"]=row
+                    for field in ("pressure_mbar","duty_pct"):
+                        x=float(row[field])
+                        if field+"min" not in b or x<float(b[field+"min"][field]):
+                            b[field+"min"]=row
+                        if field+"max" not in b or x>float(b[field+"max"][field]):
+                            b[field+"max"]=row
+                except (KeyError,ValueError,TypeError):
+                    continue
+        unique={r["timestamp_utc"]:r for b in buckets.values() for r in b.values()}
+        return sorted(unique.values(),key=lambda r:r["timestamp_utc"]),span
+    except (OSError,KeyError,TypeError,ValueError):
+        return [],1800
+
+
+def snapshot(root, sid=None, range_name="30m"):
+    p = session_path(root, sid) if sid else latest_session(root)
     if p is None:
         return {"session": None, "rows": [], "summary": {}, "events": [], "age_s": None}
     rows = tail_rows(p/"telemetry.csv")
@@ -68,28 +107,88 @@ def snapshot(root):
             age = max(0, (dt.datetime.now(dt.timezone.utc)-timestamp).total_seconds())
         except (ValueError, TypeError):
             pass
-    return {"session": p.name, "rows": rows, "summary": summary,
-            "events": events[-80:] if isinstance(events,list) else [], "age_s": age}
+    trend,span=(historical_trend(p/"telemetry.csv",rows[-1]["timestamp_utc"],summary.get("start_utc"),range_name) if rows and range_name in ("6h","24h","all") else (rows,1800))
+    return {"session": p.name, "rows": rows, "trend":trend, "trend_window_s":span, "summary": summary,
+            "events": events[-500:] if isinstance(events,list) else [], "event_count":len(events) if isinstance(events,list) else 0, "age_s": age}
 
 
-def make_handler(logs):
+def make_handler(logs, station=None):
+    station = station or Station(logs, ROOT/"eti_test.py")
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
-            route = self.path.split("?", 1)[0]
-            if route == "/":
-                self.send(200, "text/html; charset=utf-8", (ROOT/"dashboard.html").read_bytes())
-            elif route == "/api/status":
-                self.send(200, "application/json", json.dumps(snapshot(logs)).encode("utf-8"))
-            elif route == "/report":
-                p = latest_session(logs)
+            url = urlsplit(self.path)
+            q = parse_qs(url.query)
+            sid = q.get("session", [None])[0]
+            try:
+                if url.path == "/":
+                    self.send(200, "text/html; charset=utf-8", (ROOT/"dashboard.html").read_bytes())
+                elif url.path == "/api/status":
+                    data = snapshot(logs, sid, q.get("range",["30m"])[0])
+                    data["active"] = station.active()
+                    aid=data["active"].get("id") if data["active"].get("running") else None
+                    if aid and aid!=data.get("session"):
+                        try:
+                            live_events=load_json(session_path(logs,aid)/"events.json",[])
+                            data["live_alerts"]={"id":aid,"events":live_events[-500:],"count":len(live_events)}
+                        except (ValueError,TypeError): pass
+                    elif aid:
+                        data["live_alerts"]={"id":aid,"events":data.get("events",[]),"count":data.get("event_count",0)}
+                    data["sessions"] = sessions(logs)
+                    data["disk_free_bytes"] = shutil.disk_usage(logs).free
+                    self.send_json(200,data)
+                elif url.path in ("/report","/download"):
+                    p = session_path(logs,sid) if sid else latest_session(logs)
+                    name = "report.txt" if url.path=="/report" else q.get("file",["telemetry.csv"])[0]
+                    if p is None or name not in ("report.txt","telemetry.csv","raw.jsonl","events.json","summary.json"):
+                        raise ValueError("No matching log")
+                    self.send_file(p/name, name if url.path=="/download" else None)
+                else:
+                    self.send(404,"text/plain",b"Not found")
+            except (ValueError, OSError) as e:
+                self.send_json(404,{"error":str(e)})
+
+        def do_POST(self):
+            # Loopback-only server and a custom header protect against cross-origin form posts.
+            if self.headers.get("X-ETI-Dashboard")!="1" or not (self.headers.get("Content-Type") or "").startswith("application/json"):
+                self.send_json(403,{"error":"Dashboard request required"});return
+            try:
+                length=int(self.headers.get("Content-Length","0"))
+                if not 0 < length <= 8192:
+                    raise ValueError("Invalid request")
+                body=json.loads(self.rfile.read(length))
+                if not isinstance(body,dict):
+                    raise ValueError("Invalid JSON object")
+                if self.path=="/api/start":
+                    self.send_json(200,station.start(body.get("name"),body.get("note","")))
+                elif self.path=="/api/stop":
+                    self.send_json(200,station.stop())
+                else:
+                    self.send_json(404,{"error":"Unknown action"})
+            except (ValueError,OSError,TypeError) as e:
+                self.send_json(409,{"error":str(e)})
+
+        def send_json(self,status,data):
+            self.send(status,"application/json",json.dumps(data).encode("utf-8"))
+
+        def send_file(self,path,attachment):
+            with path.open("rb") as f:
+                size=os.fstat(f.fileno()).st_size
+                self.send_response(200)
+                self.send_header("Content-Type","text/plain; charset=utf-8")
+                self.send_header("Cache-Control","no-store")
+                self.send_header("Content-Length",str(size))
+                self.send_header("X-Content-Type-Options","nosniff")
+                if attachment:
+                    self.send_header("Content-Disposition",'attachment; filename="'+attachment+'"')
+                self.end_headers()
                 try:
-                    if p is None:
-                        raise FileNotFoundError()
-                    self.send(200, "text/plain; charset=utf-8", (p/"report.txt").read_bytes())
-                except OSError:
-                    self.send(404, "text/plain; charset=utf-8", b"No report yet.")
-            else:
-                self.send(404, "text/plain", b"Not found")
+                    while size:
+                        chunk=f.read(min(size,65536))
+                        if not chunk: break
+                        self.wfile.write(chunk)
+                        size-=len(chunk)
+                except (BrokenPipeError,ConnectionResetError):
+                    pass
 
         def send(self, status, content_type, data):
             self.send_response(status)
@@ -138,11 +237,13 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--logs", type=Path, default=ROOT/"test-logs")
     p.add_argument("--port", type=int, default=8765)
+    p.add_argument("--host", type=ipaddress.IPv4Address, default="192.168.52.9")
     p.add_argument("--kiosk", action="store_true")
     a = p.parse_args()
     if not 1 <= a.port <= 65535:
         p.error("port must be between 1 and 65535")
-    server = ThreadingHTTPServer(("127.0.0.1", a.port), make_handler(a.logs))
+    station = Station(a.logs,ROOT/"eti_test.py",host=str(a.host))
+    server = ThreadingHTTPServer(("127.0.0.1", a.port), make_handler(a.logs,station))
     url = f"http://127.0.0.1:{a.port}"
     print(f"ETI dashboard: {url} | reading {a.logs.resolve()} | Ctrl+C to stop dashboard only.", flush=True)
     if a.kiosk:

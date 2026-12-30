@@ -5,6 +5,9 @@ import csv
 import datetime as dt
 import ipaddress
 import json
+import os
+import signal
+import fcntl
 import re
 import socket
 import time
@@ -125,13 +128,23 @@ class Evidence:
                       "regen_start": None, "regen_complete": [], "regen_incomplete": 0,
                       "last_state": None} for _ in range(2)]
         self.events = []
+        self.in_gap = False
+        self.last_active = None
+        self.last_alarms = None
+        self.service = [{"start":None,"known":False,"started_dry":False,"observed_s":None,"wet_seen":False,"wet_baselines":[]} for _ in range(2)]
+        self.latest_elapsed = None
 
     def event(self, row, canister, action, **details):
-        self.events.append({"timestamp_utc": row["timestamp_utc"], "canister": canister,
-                            "event": action, **details})
+        self.events.append({"sequence": len(self.events) + 1, "timestamp_utc": row["timestamp_utc"],
+                            "canister": canister, "event": action, **details})
 
     def invalidate(self, row):
         self.invalid += 1
+        if not self.in_gap:
+            self.event(row, None, "telemetry gap", severity="warning", reason=row.get("error") or "observation continuity lost")
+        self.in_gap = True
+        for service in self.service:
+            service.update(start=None, known=False, started_dry=False, observed_s=None, wet_seen=False)
         for i, can in enumerate(self.cans, 1):
             if can["regen_start"] is not None:
                 can["regen_incomplete"] += 1
@@ -149,14 +162,37 @@ class Evidence:
             self.invalidate(row)
             return
         self.valid += 1
+        self.latest_elapsed = row["elapsed_s"]
         self.alarms.update(row["alarm_codes"])
         self.configs.add(row["pressure_config"])
         prev = self.previous
         if prev and row["elapsed_s"] - prev["elapsed_s"] > self.max_gap:
             self.invalidate(row)
             prev = None
+        if self.in_gap:
+            self.event(row, None, "telemetry restored", severity="info")
+        self.in_gap = False
+        active = [i for i in (1, 2) if row[f"c{i}_usage"] == "U"]
+        if len(active) == 1:
+            current = active[0]
+            if self.last_active and current != self.last_active:
+                witnessed = bool(prev and prev.get(f"c{self.last_active}_usage") == "U")
+                self.event(row, current, "canister switch" if witnessed else "active canister changed; exact switch not observed",
+                           severity="info", old=self.last_active, new=current)
+            self.last_active = current
+        alarms = set(row["alarm_codes"])
+        before = self.last_alarms or set()
+        if alarms - before:
+            self.event(row, None, "alarm raised", severity="warning", codes=sorted(alarms-before))
+        if before - alarms:
+            self.event(row, None, "alarm cleared", severity="info", codes=sorted(before-alarms))
+        self.last_alarms = alarms
         for i, can in enumerate(self.cans, 1):
             condition, usage = row[f"c{i}_condition"], row[f"c{i}_usage"]
+            old_condition = can["last_state"][0] if can["last_state"] else None
+            if old_condition != condition and (old_condition is not None or condition in ("D", "F")):
+                self.event(row, i, "condition changed" if prev else "condition observed",
+                           old=old_condition, new=condition, severity="warning" if condition in ("D","F") else "info")
             can["last_state"] = [condition, usage]
             if condition == "D":
                 can["faults"].add("controller reported failed canister")
@@ -175,6 +211,23 @@ class Evidence:
                     can["first_delivery"] = can["first_delivery"] or row["timestamp_utc"]
                     can["last_delivery"] = row["timestamp_utc"]
             previous_usage = prev.get(f"c{i}_usage") if prev else None
+            service = self.service[i-1]
+            if usage == "U" and (previous_usage != "U" or service["start"] is None):
+                service.update(start=row["elapsed_s"], known=previous_usage in ("I","R"),
+                               started_dry=condition=="O", observed_s=0.0, wet_seen=False)
+            if service["start"] is not None and (usage == "U" or previous_usage == "U"):
+                service["observed_s"] = max(0, row["elapsed_s"]-service["start"])
+                if condition == "F" and not service["wet_seen"]:
+                    service["wet_seen"] = True
+                    if service["known"] and service["started_dry"] and service["observed_s"] >= self.max_gap:
+                        service["wet_baselines"].append(service["observed_s"])
+                        self.event(row,i,"wet breakthrough interval observed",severity="warning",
+                                   observed_service_s=round(service["observed_s"],1),
+                                   note="Time proxy, not a water mass or capacity measurement")
+                if usage != "U":
+                    service["start"] = None
+            if usage == "R":
+                service.update(start=None,known=False,started_dry=False,observed_s=None,wet_seen=False)
             if previous_usage and previous_usage != usage:
                 self.event(row, i, "usage transition", old=previous_usage, new=usage)
             if usage == "R":
@@ -199,6 +252,8 @@ class Evidence:
                 can["regen_complete"].append(completed)
                 can["regen_start"] = None
                 self.event(row, i, "regeneration end observed", **completed)
+                if completed["returned_dry_without_observed_alarm"] and usage=="I":
+                    service.update(observed_s=0.0, known=True, started_dry=True, wet_seen=False)
         self.previous = dict(row)
 
     def summary(self):
@@ -212,6 +267,27 @@ class Evidence:
                 "number": i, "status": status,
                 "regeneration_ongoing_at_last_observation": can["regen_start"] is not None,
                 "regeneration_dry_completion_observed": any(c["returned_dry_without_observed_alarm"] for c in can["regen_complete"])})
+        for i, result in enumerate(results):
+            service=self.service[i]
+            elapsed=service["observed_s"]
+            baselines=service["wet_baselines"]
+            baseline=min(baselines) if baselines else 200*3600
+            condition, usage = result["last_state"] or (None,None)
+            percent=None if elapsed is None else round(min(99,100*elapsed/baseline),2)
+            if condition=="F":
+                percent=100
+            start=self.cans[i]["regen_start"]
+            regen_elapsed=(max(0,self.latest_elapsed-start["elapsed_s"]) if start is not None and self.latest_elapsed is not None else None)
+            result.update(service_observed_s=elapsed,service_start_observed=service["known"],
+                          wet_interval_baseline_s=min(baselines) if baselines else None,
+                          wet_interval_count=len(baselines),
+                          service_progress_pct=percent,
+                          service_progress_basis=("controller reports wet threshold" if condition=="F" else
+                              "learned wet-breakthrough time (same test)" if baselines else
+                              "200-hour preventive service time proxy"),
+                          regen_elapsed_s=regen_elapsed,
+                          regen_progress_pct=None if regen_elapsed is None else round(min(99,100*regen_elapsed/(8*3600)),1),
+                          estimate_notice="Time proxy only; not measured desiccant moisture or guaranteed remaining capacity.")
         return {"identity": self.identity, "valid_samples": self.valid, "invalid_or_gap_events": self.invalid,
                 "observed_alarm_codes": sorted(self.alarms), "observed_pressure_configs": sorted(self.configs),
                 "minimum_dry_delivery_samples": self.minimum, "canisters": results,
@@ -228,6 +304,7 @@ def write_atomic(path, value):
 
 def report(summary):
     lines = ["ETI CANISTER OBSERVATION REPORT", "=" * 34,
+             f"Test: {summary.get('test_name', 'Unnamed test')}",
              f"Unit: {summary['identity'] or 'unknown'}",
              f"Test start: {summary.get('start_utc', 'unknown')} | stop: {summary.get('stopped_utc') or 'in progress'}",
              f"Operator note: {summary.get('note', '')}",
@@ -244,7 +321,9 @@ def report(summary):
                   f"  Complete observed regenerations: {len(c['regen_complete'])}",
                   f"  Dry completion without observed alarms: {c['regeneration_dry_completion_observed']}",
                   f"  Incomplete observations: {c['regen_incomplete']}; active observed cycle: {c['regeneration_ongoing_at_last_observation']}",
-                  f"  Canister faults: {c['faults']}", ""]
+                  f"  Canister faults: {c['faults']}",
+                  f"  Service progress: {c['service_progress_pct']}% ({c['service_progress_basis']})",
+                  f"  Regeneration time estimate: {c['regen_progress_pct']}% (nominal 8 h; not dry percentage)", ""]
         for cycle in c["regen_complete"]:
             lines += [f"  Regen: {cycle['observed_duration_s']/3600:.3f} h, "
                       f"end={cycle['end_condition']}, alarms={cycle['alarms']}, "
@@ -263,17 +342,37 @@ def main():
     p.add_argument("--duration-minutes", type=float, default=0, help="0: run until Ctrl+C")
     p.add_argument("--min-dry-samples", type=int, default=2, help="Observation threshold, not ETI acceptance criterion")
     p.add_argument("--output", type=Path, default=Path("test-logs"))
+    p.add_argument("--name", default="Unnamed test", help="Test name stored with the results")
+    p.add_argument("--session-id", help=argparse.SUPPRESS)
     p.add_argument("--note", default="", help="Optional operator/test context; stored locally")
     a = p.parse_args()
     if not 0 < a.port < 65536 or a.interval < 5 or a.duration_minutes < 0 or a.min_dry_samples < 2:
         p.error("interval >=5 s, duration >=0, min-dry-samples >=2, valid UDP port required")
+    if not a.name.strip() or len(a.name)>100 or len(a.note)>2000:
+        p.error("Test name must be 1–100 characters; notes <=2000")
+    if a.session_id and not re.fullmatch(r"\d{8}T\d{6}Z-[0-9a-f]{6}", a.session_id):
+        p.error("Invalid session identifier")
+    a.output.mkdir(parents=True, exist_ok=True)
+    with (a.output/".logger.lock").open("a+") as lock:
+        try:
+            fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            p.error("Another logger owns this log directory; stop it first")
+        return run(a)
+
+
+def run(a):
     start = time.monotonic()
-    folder = a.output / (dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ") + "-" + uuid.uuid4().hex[:6])
+    folder = a.output / (a.session_id or (dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ") + "-" + uuid.uuid4().hex[:6]))
     folder.mkdir(parents=True, exist_ok=False)
     c = Controller(str(a.host), a.port, .65)
     evidence = Evidence(a.interval, a.min_dry_samples)
     metadata = dict(start_utc=utc(), host=str(a.host), port=a.port, interval_s=a.interval,
-                    note=a.note, mode="read-only UDP", stopped_utc=None)
+                    note=a.note, test_name=a.name.strip(), logger_pid=os.getpid(), mode="read-only UDP", stopped_utc=None)
+    write_atomic(folder/"summary.json", json.dumps({**metadata, **evidence.summary()}, indent=2)+"\n")
+    write_atomic(folder/"events.json", "[]\n")
+    last_sync = start
+    signal.signal(signal.SIGTERM, lambda *_: (_ for _ in ()).throw(KeyboardInterrupt()))
     print(f"Logging to {folder.resolve()} | Ctrl+C to finish. NO CONTROL WRITES.", flush=True)
     exit_code = 0
     with (folder/"telemetry.csv").open("w", newline="", encoding="utf-8") as cf, (folder/"raw.jsonl").open("w", encoding="utf-8") as rf:
@@ -293,6 +392,10 @@ def main():
                 cf.flush()
                 rf.write(json.dumps({"row": row, "packets": c.raw})+"\n")
                 rf.flush()
+                if time.monotonic()-last_sync >= 60:
+                    os.fsync(cf.fileno())
+                    os.fsync(rf.fileno())
+                    last_sync = time.monotonic()
                 evidence.ingest(row)
                 summary = evidence.summary()
                 write_atomic(folder/"summary.json", json.dumps({**metadata, **summary}, indent=2)+"\n")
@@ -314,6 +417,10 @@ def main():
             exit_code = 2
             metadata["stop_error"] = str(exc)
         finally:
+            cf.flush()
+            rf.flush()
+            os.fsync(cf.fileno())
+            os.fsync(rf.fileno())
             metadata["stopped_utc"] = utc()
             summary = evidence.summary()
             write_atomic(folder/"summary.json", json.dumps({**metadata, **summary}, indent=2)+"\n")
