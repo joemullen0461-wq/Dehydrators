@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Standalone persistent MAX187 humidity history. No controller or GPIO access."""
+"""Standalone persistent MAX187 humidity history. Read-only ETI observations; no GPIO or control writes."""
 import argparse
 import csv
 import fcntl
 import json
+import ipaddress
 import os
 import signal
 import threading
@@ -15,13 +16,14 @@ from urllib.parse import urlsplit
 from dashboard import auto_window, launch_kiosk, tail_rows
 from duration_trends import TrendIndex, timestamp
 from humidity import FIELDS, blank, calibration, read_source
+from canister_monitor import CanisterMonitor
 
 ROOT = Path(__file__).resolve().parent
 DATA = Path.home()/".local/share/ewj-humidity"
 
 
 class Monitor:
-    def __init__(self, folder, cal):
+    def __init__(self, folder, cal, host=None, port=52091, logs=None):
         self.folder = Path(folder)
         self.folder.mkdir(parents=True, exist_ok=True)
         self.path = self.folder/"humidity.csv"
@@ -34,6 +36,7 @@ class Monitor:
         self.index = TrendIndex("humidity.csv")
         self.thread = None
         self.owner = None
+        self.canisters = CanisterMonitor(self.folder,str(host),port,logs or ROOT/"test-logs") if host else None
 
     def open(self):
         # A single writer for persistent history, even if launched twice.
@@ -61,6 +64,7 @@ class Monitor:
                         f.truncate(length-len(data)+i+1)
             self.thread = threading.Thread(target=self.run, daemon=True)
             self.thread.start()
+            if self.canisters:self.canisters.start()
         except BaseException:
             self.owner.close()
             self.owner = None
@@ -113,10 +117,12 @@ class Monitor:
         history, ready, width = self.index.update(self.path,max(elapsed,60),start,start+span,tail)
         return dict(current=current,error=error,history=history,indexed=ready,bucket_s=width,
                     start_ms=start*1000,end_ms=(start+span)*1000,elapsed_s=elapsed,
-                    calibration=self.cal,logging=not self.halt.is_set() and not bool(error))
+                    calibration=self.cal,logging=not self.halt.is_set() and not bool(error),
+                    canisters=self.canisters.status() if self.canisters else None)
 
     def close(self):
         self.halt.set()
+        if self.canisters:self.canisters.close()
         if self.thread: self.thread.join(3)
         if self.owner: self.owner.close()
 
@@ -139,13 +145,16 @@ def handler_for(monitor):
                     self.respond(200,"text/html; charset=utf-8",(ROOT/"humidity_monitor.html").read_bytes())
                 elif route=="/api/status":
                     self.respond(200,"application/json",json.dumps(monitor.status(),allow_nan=False).encode())
-                elif route=="/humidity.csv":
+                elif route in ("/humidity.csv","/canister_switches.csv","/canister_observations.csv"):
+                    if route!="/humidity.csv" and not monitor.canisters:
+                        return self.respond(404,"text/plain",b"Canister monitoring disabled")
+                    path=monitor.path if route=="/humidity.csv" else monitor.folder/route[1:]
                     # Stream a snapshot length without holding up acquisition.
-                    with monitor.path.open("rb") as f:
+                    with path.open("rb") as f:
                         length=os.fstat(f.fileno()).st_size
                         self.send_response(200)
                         self.send_header("Content-Type","text/csv; charset=utf-8")
-                        self.send_header("Content-Disposition",'attachment; filename="humidity.csv"')
+                        self.send_header("Content-Disposition",'attachment; filename="'+path.name+'"')
                         self.send_header("Content-Length",str(length))
                         self.send_header("Cache-Control","no-store")
                         self.end_headers()
@@ -168,8 +177,12 @@ def main():
     p.add_argument("--data",type=Path,default=DATA)
     p.add_argument("--port",type=int,default=8788)
     p.add_argument("--kiosk",action="store_true")
+    p.add_argument("--host",type=ipaddress.IPv4Address,default="192.168.52.9")
+    p.add_argument("--eti-port",type=int,default=52091)
+    p.add_argument("--eti-logs",type=Path,default=ROOT/"test-logs")
+    p.add_argument("--no-canisters",action="store_true")
     a=p.parse_args()
-    mon=Monitor(a.data,calibration())
+    mon=Monitor(a.data,calibration(),None if a.no_canisters else a.host,a.eti_port,a.eti_logs)
     # Bind before starting the logger; port collision cannot create a second writer.
     server=ThreadingHTTPServer(("127.0.0.1",a.port),handler_for(mon))
     server.timeout=.5

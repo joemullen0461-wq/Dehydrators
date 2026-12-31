@@ -152,7 +152,7 @@ test first, use Stop & Save on the ETI dashboard. It also leaves the existing
 MAX187 acquisition service on port 8787 untouched. If MAX187 is unavailable,
 the monitor shows an error instead of inventing sensor readings.
 
-The monitor runs on loopback port 8788; it records at approximately 1 Hz to
+The monitor fits a single HDMI viewport and displays a local 24-hour clock and calendar date. The humidity graph has an optional display-only five-second exponential filter for near-raw samples, and non-overshooting smooth curves for compressed history; the raw CSV is never modified. The monitor runs on loopback port 8788; it records at approximately 1 Hz to
 `~/.local/share/ewj-humidity/humidity.csv`, appends across restarts, and starts
 its history at the first standalone observation (it does not import old ETI
 sessions). The X axis grows automatically. Switch the chart between estimated
@@ -168,3 +168,36 @@ pkill -TERM -u "$(id -u)" -f '[e]wj-humidity-chromium' || true
 ```
 
 No original test files or sensor firmware are changed.
+
+### Canister switches on the humidity history
+
+The humidity monitor also observes the existing ETI unit at 192.168.52.9 UDP
+port 52091 (override with `--host` / `--eti-port`). It sends only validated
+read-only M (state) and I (identity) requests approximately once per second,
+on an independent thread. It never commands a switch. If the existing ETI
+logger owns its `test-logs/.logger.lock`, the monitor consumes its most recent
+telemetry instead of sending competing requests; that source has a slower
+observation cadence. `--eti-logs` selects a different logger directory.
+`--no-canisters` disables this observer.
+
+A transition between exclusively in-use A and B produces an event at the
+timestamp of the first new-state observation. It includes the prior observation
+timestamp, from/to canister, unit identity, observation source and quality.
+Changes after stale, ambiguous or disconnected observations are labeled
+uncertain, with dashed markers. This is sampled status, not an asynchronous
+controller notification; transitions between polls can be missed. Both
+directions are marked directly on the humidity/voltage graph using the same
+timebase, and hovering a switch line shows its time. The switch and observation
+CSV files append across restarts alongside humidity.csv. Old ETI logs are not
+automatically imported. Switch count and previous events survive restarts.
+
+To deploy a new version while preserving all local CSV history:
+
+```bash
+cd ~/Dehydrators && git pull --ff-only
+cd Software/Pi-Canister-Test
+bash launch_humidity.sh --restart
+```
+
+The standalone monitor does not stop an independent ETI test or MAX187
+acquisition service.
