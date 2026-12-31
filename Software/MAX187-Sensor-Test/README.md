@@ -77,3 +77,7 @@ bash -n EWJ_MAX187_PiConnect_Install.sh
 ```
 
 The previous simulated driver and HTTP tests passed. The user confirmed the compact UI works on their Pi; no independent physical sensor calibration has been performed.
+
+## Main dashboard integration
+
+The Pi canister dashboard now reads this utility's local HTTP API (port 8787). Keep this acquisition process running; no second GPIO owner is needed. See [the main logger's external humidity integration and provisional calibration notes](../Pi-Canister-Test/README.md#external-max187-humidity-integration-2026-12-31).

@@ -99,3 +99,38 @@ For CLI operation use `python3 eti_test.py --host 192.168.52.9 --name "High reso
 - Dashboard: rolling 60-second high-resolution pressure and discrete pumping-state plots; native and independently estimated Q duty; observed starts and most recent complete burst. Full-rate CSV remains downloadable. The 30-minute/6-hour/24-hour/whole-test overview still uses regular telemetry.
 
 Fast CSV can grow by roughly 100–200 MB/day at 10 Hz depending on row lengths and achieved rate. Keep adequate SD/free storage for multi-day runs; no automatic deletion. Samples are flushed and periodically synced. Physical Pi/ETI operation at 10 Hz and actual kiosk rendering remain to be verified; automated simulator tests exercise 1-second bursts, dropped samples, sequence rollover, and actual high-rate CSV capture. 18 automated tests passed in development.
+
+## External MAX187 humidity integration (2026-12-31)
+
+Keep the [working MAX187 sensor tester](../MAX187-Sensor-Test/README.md) running on the **same Pi**, port 8787. It remains the single owner of the GPIO pins. The canister dashboard and its detached logger consume its fixed loopback HTTP endpoint; they never send commands to the ADC or ETI through this path. The tester browser window may be closed; leave its acquisition server running.
+
+The external humidity panel displays measured input voltage, raw counts, provisional estimated RH and two auto-scaled time-series plots. When no test is running the live sensor trace is available independently. New named tests record a separate one-second `humidity.csv` trace with UTC sensor timestamps, validity, raw counts/voltage, RH estimate, model coefficients and calibration ID, included in ZIP export. It continues during invalid ETI telemetry because sampling runs on its own thread. Recalled tests use only their recorded humidity data; no modern readings are substituted for pre-integration tests. Missing, stale, invalid or simulated ADC data produces no live numeric reading.
+
+### Provisional weather anchor, not a measured calibration
+
+Reported outside low −4 °C, high +4 °C, RH 81%; inside temperature 21.5 °C. The probe was open to room air and produced approximately 1.300 V. No indoor reference hygrometer was used. Using the midpoint outside temperature 0 °C and WMO Magnus saturation pressure over water,
+
+```text
+es(T) = 6.112 exp(17.62 T / (243.12 + T)) hPa
+RH_warmed = RH_out * es(T_out) / es(T_inside)
+```
+
+If the outside air warms at approximately the same total pressure without adding/removing moisture, predicted RH is **19.353%** at 21.5 °C. The outdoor temperature bounds alone produce 14.413–25.740% at the same reported RH. This is a hypothetical warmed-air range, **not** a measured range or a confidence interval for actual indoor humidity: mixing, HVAC humidification, occupancy and outdoor RH timing can all invalidate it.
+
+A single point cannot determine a transfer curve. The default temporary model assumes a positive linear response with zero RH at 0 V, giving RH estimate = 14.886948 × input voltage in V (1.300 V → 19.353% RH). The unknown real sensor may have a nonzero offset, inverse/nonlinear response or temperature dependence. The controller enclosure temperature is not the humidity probe temperature; it is not used as a substitute. The UI labels RH as estimated, does not infer desiccant saturation/pressure dew point, and does not use it for alarms or test acceptance. Never use this model for an ESD compliance decision.
+
+Defaults are versioned in `humidity_calibration.json`. To provide your own reference measurements, copy it to `humidity_calibration.local.json` (ignored by Git); set a measured `anchor_rh_override_pct` and measured `anchor_voltage_v`, plus `second_voltage_v` and `second_rh_pct` when available. Two different reference voltages determine slope and intercept. Change the ID for every calibration. Restart the dashboard and start a new test to freeze the new calibration with its records. Existing test files are never recalculated. Actual probe calibration remains to be performed at appropriate temperatures/pressures against a known reference.
+
+Source for saturation-pressure relation: [WMO Guide to Meteorological Instruments and Methods of Observation, chapter 4](https://www.weather.gov/media/epz/mesonet/CWOP-WMO8.pdf#page=119).
+
+### Update and launch
+
+Stop & Save any existing test before a new test if you need the new humidity trace. Existing detached loggers can finish in the old version. Stop/restart only the dashboard, leaving the MAX187 acquisition process on 8787 running:
+
+```bash
+cd ~/Dehydrators && git pull --ff-only
+cd Software/Pi-Canister-Test
+python3 dashboard.py --kiosk --fast-hz 10
+```
+
+If the MAX187 source is unavailable, launch its working installer first. The main dashboard remains usable if the humidity service or calibration is unavailable. New hardware integration has been tested with simulated HTTP input; actual physical deployment and reference calibration must be verified on the Pi.

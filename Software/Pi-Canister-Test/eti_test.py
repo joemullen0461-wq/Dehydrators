@@ -14,6 +14,7 @@ import time
 import uuid
 from pathlib import Path
 from highres import FAST_FIELDS, FastTrace
+from humidity import Recorder, calibration
 
 ALLOW = frozenset("MRQTIC")
 FIELDS = ("timestamp_utc", "elapsed_s", "valid", "error", "identity",
@@ -356,6 +357,16 @@ def report(summary):
                   f"Observed time: {fast['observed_seconds']} s; pressurizing starts: {fast['observed_starts']}",
                   f"Complete bursts: {fast['completed_bursts']}; last duration: {fast['last_completed_burst_s']} s",
                   fast["limitation"]]
+    humidity=summary.get("external_humidity")
+    if humidity:
+        cal=humidity.get("calibration",{})
+        lines += ["","EXTERNAL MAX187 HUMIDITY ESTIMATE",
+                  f"Calibration: {cal.get('calibration_basis','unavailable')}",
+                  f"Anchor: {cal.get('anchor_voltage_v','—')} V = {cal.get('anchor_rh_pct','—')} % RH (provisional)",
+                  f"Valid / invalid: {humidity.get('valid_samples',0)} / {humidity.get('invalid_samples',0)}",
+                  f"Logging error: {humidity.get('logging_error') or 'none'}",
+                  "Raw ADC/voltage and provisional estimates: humidity.csv.",
+                  humidity.get("limitation","Not a calibrated humidity measurement.")]
     return "\n".join(lines) + "\n"
 
 
@@ -399,6 +410,14 @@ def run(a):
     write_atomic(folder/"summary.json", json.dumps({**metadata, **evidence.summary()}, indent=2)+"\n")
     write_atomic(folder/"events.json", "[]\n")
     write_atomic(folder/"fast-summary.json", json.dumps(trace.summary(),indent=2)+"\n")
+    humidity=None
+    humidity_error=None
+    try:
+        humidity=Recorder(folder,calibration())
+    except (ValueError,OSError,KeyError,TypeError) as exc:
+        humidity_error={"logging_error":str(exc),"limitation":"Humidity disabled: invalid calibration. Controller logging continues."}
+    def humidity_summary():
+        return humidity.summary() if humidity is not None else humidity_error
     last_sync = start
     signal.signal(signal.SIGTERM, lambda *_: (_ for _ in ()).throw(KeyboardInterrupt()))
     print(f"Logging to {folder.resolve()} | Ctrl+C to finish. NO CONTROL WRITES.", flush=True)
@@ -413,6 +432,7 @@ def run(a):
         next_fast=next_slow=next_fast_summary=start
         last_slow=-1e9
         period=1/a.fast_hz
+        if humidity: humidity.start()
         try:
             while not a.duration_minutes or time.monotonic()-start < a.duration_minutes*60:
                 now=time.monotonic()
@@ -447,7 +467,7 @@ def run(a):
                     writer.writerow(frozen);cf.flush()
                     rf.write(json.dumps({"row":row,"packets":c.raw})+"\n");rf.flush()
                     evidence.ingest(row)
-                    summary={**metadata,**evidence.summary(),"high_resolution":trace.summary()}
+                    summary={**metadata,**evidence.summary(),"high_resolution":trace.summary(),"external_humidity":humidity_summary()}
                     write_atomic(folder/"summary.json",json.dumps(summary,indent=2)+"\n")
                     write_atomic(folder/"report.txt",report(summary))
                     write_atomic(folder/"events.json",json.dumps(evidence.events,indent=2)+"\n")
@@ -469,10 +489,11 @@ def run(a):
             exit_code=2
             metadata["stop_error"]=str(exc)
         finally:
+            if humidity: humidity.close()
             for f in (cf,rf,ff):
                 f.flush();os.fsync(f.fileno())
             metadata["stopped_utc"]=utc()
-            summary={**metadata,**evidence.summary(),"high_resolution":trace.summary()}
+            summary={**metadata,**evidence.summary(),"high_resolution":trace.summary(),"external_humidity":humidity_summary()}
             write_atomic(folder/"summary.json",json.dumps(summary,indent=2)+"\n")
             write_atomic(folder/"fast-summary.json",json.dumps(trace.summary(),indent=2)+"\n")
             write_atomic(folder/"report.txt",report(summary))

@@ -17,6 +17,7 @@ header{display:flex;align-items:center;justify-content:space-between;gap:15px;pa
 @media(max-width:1150px){.core{grid-template-columns:1fr 1fr;gap:10px}.cans{grid-column:1/-1;grid-row:1}.metrics{grid-template-columns:1fr 1fr;grid-template-rows:auto;gap:10px}.metric{padding:12px}.tank{height:116px}.estimate{min-height:0}.can{gap:5px}.value{font-size:34px}.core>.metrics:first-child{grid-column:1;grid-row:2}.core>.metrics:last-child{grid-column:2;grid-row:2}}
 @media(max-width:700px){main{padding:12px;gap:10px}.cans,.graphs,.tracecharts{grid-template-columns:1fr}.core{grid-template-columns:1fr 1fr}.metrics{grid-template-columns:1fr}.tank{height:128px}.mode{font-size:24px}.toolbar .field{min-width:100%}.toolbar .recall{min-width:120px}.charthead{flex-wrap:wrap}.foot{font-size:11px}.event{flex-wrap:wrap}.tankvalue{font-size:36px}.card{padding:12px}.canviz{padding:18px 12px 0}}
 .manager{width:min(860px,calc(100% - 32px));max-height:90vh;overflow:auto;border:1px solid #385573;border-radius:12px;background:#101d30;color:var(--text);padding:20px;box-shadow:0 18px 70px #000a}.manager::backdrop{background:#030a12c9}.manager-head{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:13px}.manager-toolbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px}.manager-toolbar input{flex:1;min-width:150px}.manager-tab.selected{background:#174c70;border-color:#3c98c9;color:#e9faff}.manager-list{display:grid;gap:6px;max-height:44vh;overflow:auto;min-height:74px}.manager-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;text-align:left;white-space:normal;border:1px solid #30475f;padding:10px 12px;background:#14243a;min-width:0}.manager-row.selected{border-color:#50b6e6;background:#193b56}.manager-row strong{font-size:14px;overflow-wrap:anywhere}.manager-row small{display:block;font-weight:450;margin-top:4px;font-size:11px}.manager-summary{font-size:12px;color:var(--muted);margin:10px 0}.manager-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap;border-top:1px solid var(--border);padding-top:12px}.manager-actions input{flex:1;min-width:150px}.manager-actions .danger{background:#6f3342;border-color:#b05b69}.manager-actions .primary{background:#17678c;border-color:#388eac}.manager-msg{min-height:18px;margin-top:10px;font-size:12px;color:var(--amber)}.manager-actions a[aria-disabled="true"]{opacity:.4;pointer-events:none}.manager .muted{font-size:12px}.manager-confirm{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:10px;background:#3e2930;border:1px solid #884957;border-radius:6px;margin-top:10px}.manager-confirm button{background:#6f3342;border-color:#b05b69}
+.humidity-grid{display:grid;grid-template-columns:minmax(160px,.8fr) minmax(160px,.8fr) minmax(0,2fr) minmax(0,2fr);gap:16px;align-items:start}.humidity-grid .value{font-size:clamp(30px,3vw,46px)}.humidity-grid .plot{height:140px}.humidity-grid small{display:block;line-height:1.35}.humidity-meta{margin-top:8px;line-height:1.4;font-size:12px}.humidity-grid>div{min-width:0}@media(max-width:1150px){.humidity-grid{grid-template-columns:1fr 1fr}}@media(max-width:700px){.humidity-grid{grid-template-columns:1fr}.humidity-grid .plot{height:145px}}
 </style></head><body><main>
 <header><div><h1>ETI Canister Test</h1><div id="identity" class="muted">Waiting for logger</div></div><div class="right"><div id="state" class="status warn"><span class="dot"></span><span>WAITING</span></div><div id="time" class="support muted">—</div></div></header>
 <section class="card toolbar" aria-label="Test controls">
@@ -38,10 +39,11 @@ header{display:flex;align-items:center;justify-content:space-between;gap:15px;pa
 <div class="card metric alarms"><div class="label">Active alarms</div><div id="alarms" class="value">—</div><small id="alarmtext">—</small></div>
 </div>
 </section>
+<section class="card" id="humiditypanel"><div class="canhead tracehead"><h2>External humidity sensor <small>MAX187 · provisional estimate</small></h2><span id="humiditystate" class="status warn">WAITING FOR SENSOR</span></div><div class="humidity-grid" style="margin-top:12px"><div><div class="label">Estimated relative humidity</div><div id="rhvalue" class="value warn">—</div><small id="rhbasis">Uncalibrated</small></div><div><div class="label">Measured input voltage</div><div id="rhvolts" class="value">—</div><small id="rhcounts">ADC counts: —</small></div><div><h3>Estimated RH <small>%</small></h3><canvas id="rhplot" class="plot"></canvas></div><div><h3>Raw sensor voltage <small>V</small></h3><canvas id="rhvoltplot" class="plot"></canvas></div></div><div class="line humidity-meta"><span id="humiditynote">Weather-derived reference; actual humidity not established.</span><a id="humiditylink" class="action hidden" href="/download?file=humidity.csv">Humidity CSV</a></div></section>
 <section class="card" id="fastpanel"><div class="canhead tracehead"><h2>High-resolution pneumatic trace <small>last 60 seconds</small></h2><span id="faststatus" class="muted">Waiting for high-resolution samples</span></div><div class="tracecharts"><div><h3>Pressure <small>mbar · Q</small></h3><canvas id="fastpressure" class="plot"></canvas></div><div><h3>Pressurizing <small>0 = off · 1 = on</small></h3><canvas id="fastpump" class="plot"></canvas></div></div><div class="line fastfoot"><span id="fastmetrics">Starts: — · last burst: — · observed duty: —</span><a class="action" id="fastlink" href="/download?file=fast.csv">High-resolution CSV</a></div></section>
 <section class="graphs"><div class="card"><div class="charthead"><h2>Pressure <small>mbar</small></h2><select id="range" aria-label="Trend period"><option value="auto">Auto scale</option><option value="30m">30 min</option><option value="6h">6 hours</option><option value="24h">24 hours</option><option value="all">Whole test</option></select></div><canvas id="pressureplot" class="plot"></canvas></div><div class="card"><h2>Compressor duty <small>%</small></h2><canvas id="dutyplot" class="plot"></canvas></div></section>
 <section class="card"><div class="canhead"><h2>Test evidence &amp; alerts</h2><span id="evidence" class="neutral">Not demonstrated</span></div><div id="events" class="events eventlog"><small>Waiting for observed transitions.</small></div></section>
-<footer class="foot"><span id="session" class="muted">No session</span><span class="muted">Read-only controller indications · No numeric dew point or saturation data</span><div class="controls"><a id="csvlink" href="/download?file=telemetry.csv">CSV log</a><a id="eventlink" href="/download?file=events.json">All alerts</a><a id="reportlink" href="/report" target="_blank" rel="noopener">Open test report</a></div></footer>
+<footer class="foot"><span id="session" class="muted">No session</span><span class="muted">Read-only controller indications · External RH is provisional; no measured dew point or saturation</span><div class="controls"><a id="csvlink" href="/download?file=telemetry.csv">CSV log</a><a id="eventlink" href="/download?file=events.json">All alerts</a><a id="reportlink" href="/report" target="_blank" rel="noopener">Open test report</a></div></footer>
 </main>
 <dialog class="manager" id="manager" aria-labelledby="manager-title">
 <div class="manager-head"><div><h2 id="manager-title">Test manager</h2><small id="manager-free">Storage: —</small></div><button id="manager-close" aria-label="Close test manager">Close</button></div>
@@ -113,9 +115,9 @@ function plot(id,rows,key,color,maxHint,windowS=1800,step=false,gapMs=null){
   windowS=Number.isFinite(windowS)&&windowS>0?windowS:1800;
   let data=rows.map(r=>({x:Date.parse(r.timestamp_utc),y:valid(r)?n(r[key]):NaN})).filter(p=>Number.isFinite(p.x));let latest=data.at(-1)?.x||Date.now();let lo=latest-windowS*1000;data=data.filter(p=>p.x>=lo);
   let vals=data.filter(p=>Number.isFinite(p.y)).map(p=>p.y), min=0,max=maxHint,ticks=step?1:4;
-  if(key==="pressure_mbar"&&vals.length){
-    const a=Math.min(...vals),b=Math.max(...vals),padding=Math.max(1,(b-a)*.12);
-    let interval=niceStep(Math.max(4,b-a+2*padding)/4);
+  if(["pressure_mbar","voltage_v","rh_est_pct"].includes(key)&&vals.length){
+    const a=Math.min(...vals),b=Math.max(...vals),floor=key==="voltage_v"?.005:key==="rh_est_pct"?.5:1,padding=Math.max(floor,(b-a)*.12);
+    let interval=niceStep(Math.max(4*floor,b-a+2*padding)/4);
     min=Math.floor((a-padding)/interval)*interval;max=Math.ceil((b+padding)/interval)*interval;ticks=Math.round((max-min)/interval);
   }else if(vals.length){max=Math.max(max,...vals);if(!step)max=Math.max(100,Math.ceil(max/25)*25)}
   const padL=43,padR=9,padT=8,padB=24,gw=W-padL-padR,gh=H-padT-padB;
@@ -173,9 +175,25 @@ function archiveOptions(d){
   $("reportlink").href="/report"+(d.session?"?session="+encodeURIComponent(d.session):"");
 }
 
+function renderHumidity(d){
+  const h=d.humidity||{},r=h.current,cal=h.calibration||{},ok=r&&(r.valid===true||r.valid==="True"),arch=h.mode==="archive";
+  val("rhvalue",ok?num(r.rh_est_pct,1):"—","% RH");
+  val("rhvolts",ok?num(r.voltage_v,3):"—","V");
+  $("rhcounts").textContent="ADC counts: "+(ok?num(r.adc_counts):"—")+" · "+(arch?"recorded":ok?"live":"unavailable");
+  $("humiditystate").className="status "+(ok?(arch?"neutral":"warn"):"bad");
+  $("humiditystate").textContent=ok?(arch?"RECORDED ESTIMATE":"LIVE · ESTIMATE"):(arch?"NO VALID RECORDED DATA":"SENSOR UNAVAILABLE");
+  $("rhbasis").textContent=cal.anchor_rh_pct!=null?num(cal.anchor_voltage_v,3)+" V → "+num(cal.anchor_rh_pct,1)+"% (provisional)":"No calibration on record";
+  const weather=cal.weather_anchor_rh_pct!=null?"Weather model: "+num(cal.outdoor_mid_c,1)+"°C outside / "+num(cal.outdoor_rh_pct,0)+"% RH → "+num(cal.indoor_temp_c,1)+"°C indoors; reference "+num(cal.weather_low_rh_pct,1)+"–"+num(cal.weather_high_rh_pct,1)+"% across outdoor temperature bounds. ":"";
+  $("humiditynote").textContent=(h.error||(!ok&&r?.error)||r?.estimate_error||"")+(h.error||(!ok&&r?.error)||r?.estimate_error?" · ":"")+(arch?"Archived values. ":"")+weather+"Assumed response; not calibrated or a desiccant saturation measurement.";
+  $("humiditylink").classList.toggle("hidden",!h.recorded||!d.session);
+  if(h.recorded&&d.session)$("humiditylink").href="/download?file=humidity.csv&session="+encodeURIComponent(d.session);
+  plot("rhplot",h.rows||[],"rh_est_pct","#ffc16b",100,h.window_s||60);
+  plot("rhvoltplot",h.rows||[],"voltage_v","#54c5ed",4.096,h.window_s||60);
+}
 function render(d){
   last=d;let rows=d.rows||[],row=rows.at(-1),s=d.summary||{},events=d.events||[],interval=s.interval_s||5,stale=d.age_s==null||d.age_s>Math.max(20,interval*3),stopped=!!s.stopped_utc;
   archiveOptions(d);
+  renderHumidity(d);
   let feed=d.live_alerts;
   if(feed){
     if(seenSession!==feed.id){seenSession=feed.id;seenCount=feed.count}
@@ -244,6 +262,6 @@ $("manager-delete").onclick=()=>confirmRemoval("delete");$("manager-purge").oncl
 $("manager-confirm-no").onclick=clearConfirm;$("manager-confirm-yes").onclick=()=>{if(managerConfirm){let {path,id}=managerConfirm;managerAction(path,{id,confirm:id})}};
 
 let refreshVersion=0;
-async function refresh(immediate=false){const v=++refreshVersion;clearTimeout(pulse);try{let query=new URLSearchParams({range:chosenRange});if(chosen)query.set("session",chosen);let r=await fetch("/api/status?"+query,{cache:"no-store"});if(!r.ok)throw Error();let data=await r.json();if(v===refreshVersion)render(data)}catch(e){if(v===refreshVersion){$("state").className="status bad";$("state").textContent="DASHBOARD OFFLINE";$("notice").textContent="Dashboard server unavailable. Displayed values may be stale.";$("notice").classList.remove("hidden")}}finally{if(v===refreshVersion)pulse=setTimeout(refresh,1000)}}
+async function refresh(immediate=false){const v=++refreshVersion;clearTimeout(pulse);try{let query=new URLSearchParams({range:chosenRange});if(chosen)query.set("session",chosen);let r=await fetch("/api/status?"+query,{cache:"no-store"});if(!r.ok)throw Error();let data=await r.json();if(v===refreshVersion)render(data)}catch(e){if(v===refreshVersion){$("state").className="status bad";$("state").textContent="DASHBOARD OFFLINE";$("humiditystate").className="status bad";$("humiditystate").textContent="DASHBOARD OFFLINE";val("rhvalue","—","% RH");val("rhvolts","—","V");$("notice").textContent="Dashboard server unavailable. Displayed values may be stale.";$("notice").classList.remove("hidden")}}finally{if(v===refreshVersion)pulse=setTimeout(refresh,1000)}}
 updateCanisters(null,{},[]);window.addEventListener("resize",()=>{if(last)render(last)});refresh();
 </script></body></html>

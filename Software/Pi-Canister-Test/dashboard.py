@@ -20,6 +20,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit, parse_qs
 from test_station import Station, sessions, session_path
+from humidity import calibration, read_source, read_session, json_rows
 
 ROOT = Path(__file__).resolve().parent
 MAX_TAIL = 500_000
@@ -167,6 +168,7 @@ def snapshot(root, sid=None, range_name="auto", trend_cache=None):
 def make_handler(logs, station=None):
     station = station or Station(logs, ROOT/"eti_test.py")
     trend_cache = {}
+    humidity_cache = {}
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
             url = urlsplit(self.path)
@@ -186,6 +188,27 @@ def make_handler(logs, station=None):
                         except (ValueError,TypeError): pass
                     elif aid:
                         data["live_alerts"]={"id":aid,"events":data.get("events",[]),"count":data.get("event_count",0)}
+                    # A selected old test shows only its own trace, not today's sensor.
+                    archive=bool(sid and aid!=sid)
+                    try:
+                        recorded_cal=(data.get("summary",{}).get("external_humidity") or {}).get("calibration")
+                        cal=recorded_cal if (archive or aid==data.get("session")) and recorded_cal else calibration()
+                        span=data.get("trend_window_s",1800)
+                        recorded=read_session(session_path(logs,data["session"]),span,humidity_cache) if data.get("session") and (archive or aid==data["session"]) else None
+                        if archive:
+                            data["humidity"]={"mode":"archive","calibration":recorded_cal,
+                                "current":recorded["current"] if recorded else None,
+                                "rows":json_rows(recorded["rows"]) if recorded else [],"window_s":span,
+                                "recorded":bool(recorded and recorded["available"])}
+                        else:
+                            current,history=read_source(cal,include_history=True)
+                            rows=recorded["rows"] if recorded and recorded["rows"] else history
+                            data["humidity"]={"mode":"live","calibration":cal,"current":current,
+                                "rows":json_rows(rows),"window_s":span if recorded and recorded["rows"] else 60,
+                                "recorded":bool(recorded and recorded["available"])}
+                    except (OSError,ValueError,KeyError,TypeError) as exc:
+                        data["humidity"]={"mode":"archive" if archive else "live","current":None,"rows":[],
+                                          "error":"Humidity configuration or history unavailable: "+str(exc),"recorded":False}
                     data["sessions"] = sessions(logs)
                     data["disk_free_bytes"] = shutil.disk_usage(logs).free
                     self.send_json(200,data)
@@ -212,7 +235,7 @@ def make_handler(logs, station=None):
                 elif url.path in ("/report","/download"):
                     p = session_path(logs,sid) if sid else latest_session(logs)
                     name = "report.txt" if url.path=="/report" else q.get("file",["telemetry.csv"])[0]
-                    if p is None or name not in ("report.txt","telemetry.csv","raw.jsonl","events.json","summary.json","fast.csv","fast-summary.json"):
+                    if p is None or name not in ("report.txt","telemetry.csv","raw.jsonl","events.json","summary.json","fast.csv","fast-summary.json","humidity.csv"):
                         raise ValueError("No matching log")
                     self.send_file(p/name, name if url.path=="/download" else None)
                 else:

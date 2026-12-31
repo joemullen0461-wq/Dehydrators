@@ -1,0 +1,12 @@
+{
+  "id": "weather-anchor-v1",
+  "outdoor_low_c": -4.0,
+  "outdoor_high_c": 4.0,
+  "outdoor_rh_pct": 81.0,
+  "indoor_temp_c": 21.5,
+  "anchor_voltage_v": 1.3,
+  "anchor_rh_override_pct": null,
+  "zero_voltage_v": 0.0,
+  "second_voltage_v": null,
+  "second_rh_pct": null
+}
