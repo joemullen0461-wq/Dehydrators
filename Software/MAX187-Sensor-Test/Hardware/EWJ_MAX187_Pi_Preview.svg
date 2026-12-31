@@ -1,0 +1,154 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="780" viewBox="0 0 1100 780" font-family="Arial,sans-serif"><rect width="1100" height="780" fill="white"/>
+<text x="40" y="37" font-size="22.7" fill="#202B3A" text-anchor="start" font-weight="bold">EWJ | MAX187 humidity sensor retrofit</text>
+<text x="40" y="58" font-size="13.3" fill="#202B3A" text-anchor="start" font-weight="normal">Raspberry Pi 4B - existing sensor board and custom DB25 harness - 2026-12-31</text>
+<polyline points="40 72 1040 72" fill="none" stroke="#B5C1CB" stroke-width="1"/>
+<rect x="120" y="125" width="145" height="100" fill="#FFFDF3" stroke="#8D2323" stroke-width="1"/>
+<text x="120" y="107" font-size="12.0" fill="#000080" text-anchor="start" font-weight="bold">S1</text>
+<text x="150" y="107" font-size="12.0" fill="#000080" text-anchor="start" font-weight="normal">Unknown humidity sensor</text>
+<path d="M 100 150 h 20" fill="none" stroke="#8D2323" stroke-width="1.2"/><circle cx="100" cy="150" r="1.8" fill="#999999"/>
+<text x="123" y="154" font-size="11" fill="#202B3A" text-anchor="start">V+</text>
+<text x="110.0" y="146" font-size="9" fill="#8D2323" text-anchor="middle">1</text>
+<path d="M 100 195 h 20" fill="none" stroke="#8D2323" stroke-width="1.2"/><circle cx="100" cy="195" r="1.8" fill="#999999"/>
+<text x="123" y="199" font-size="11" fill="#202B3A" text-anchor="start">GND</text>
+<text x="110.0" y="191" font-size="9" fill="#8D2323" text-anchor="middle">3</text>
+<path d="M 285 170 h -20" fill="none" stroke="#8D2323" stroke-width="1.2"/><circle cx="285" cy="170" r="1.8" fill="#999999"/>
+<text x="262" y="174" font-size="11" fill="#202B3A" text-anchor="end">OUT</text>
+<text x="275.0" y="166" font-size="9" fill="#8D2323" text-anchor="middle">2</text>
+<polyline points="100 150 40 150" fill="none" stroke="#008800" stroke-width="1.5"/>
+<circle cx="40" cy="150" r="1.6" fill="#0000CC"/><text x="42" y="145" font-size="11" fill="#0000CC" text-anchor="start">SENS_VCC</text>
+<polyline points="100 195 40 195" fill="none" stroke="#008800" stroke-width="1.5"/>
+<circle cx="40" cy="195" r="1.6" fill="#0000CC"/><text x="42" y="190" font-size="11" fill="#0000CC" text-anchor="start">GND</text>
+<rect x="410" y="100" width="150" height="190" fill="#FFFDF3" stroke="#8D2323" stroke-width="1"/>
+<text x="410" y="82" font-size="12.0" fill="#000080" text-anchor="start" font-weight="bold">U1</text>
+<text x="440" y="82" font-size="12.0" fill="#000080" text-anchor="start" font-weight="normal">MAX187 (DIP-8)</text>
+<path d="M 390 125 h 20" fill="none" stroke="#8D2323" stroke-width="1.2"/><circle cx="390" cy="125" r="1.8" fill="#999999"/>
+<text x="413" y="129" font-size="11" fill="#202B3A" text-anchor="start">VDD</text>
+<text x="400.0" y="121" font-size="9" fill="#8D2323" text-anchor="middle">1</text>
+<path d="M 390 170 h 20" fill="none" stroke="#8D2323" stroke-width="1.2"/><circle cx="390" cy="170" r="1.8" fill="#999999"/>
+<text x="413" y="174" font-size="11" fill="#202B3A" text-anchor="start">AIN</text>
+<text x="400.0" y="166" font-size="9" fill="#8D2323" text-anchor="middle">2</text>
+<path d="M 390 215 h 20" fill="none" stroke="#8D2323" stroke-width="1.2"/><circle cx="390" cy="215" r="1.8" fill="#999999"/>
+<text x="413" y="219" font-size="11" fill="#202B3A" text-anchor="start">SHDN</text>
+<text x="400.0" y="211" font-size="9" fill="#8D2323" text-anchor="middle">3</text>
+<path d="M 390 260 h 20" fill="none" stroke="#8D2323" stroke-width="1.2"/><circle cx="390" cy="260" r="1.8" fill="#999999"/>
+<text x="413" y="264" font-size="11" fill="#202B3A" text-anchor="start">REF</text>
+<text x="400.0" y="256" font-size="9" fill="#8D2323" text-anchor="middle">4</text>
+<path d="M 580 125 h -20" fill="none" stroke="#8D2323" stroke-width="1.2"/><circle cx="580" cy="125" r="1.8" fill="#999999"/>
+<text x="557" y="129" font-size="11" fill="#202B3A" text-anchor="end">SCLK</text>
+<text x="570.0" y="121" font-size="9" fill="#8D2323" text-anchor="middle">8</text>
+<path d="M 580 170 h -20" fill="none" stroke="#8D2323" stroke-width="1.2"/><circle cx="580" cy="170" r="1.8" fill="#999999"/>
+<text x="557" y="174" font-size="11" fill="#202B3A" text-anchor="end">CS</text>
+<text x="570.0" y="166" font-size="9" fill="#8D2323" text-anchor="middle">7</text>
+<path d="M 580 215 h -20" fill="none" stroke="#8D2323" stroke-width="1.2"/><circle cx="580" cy="215" r="1.8" fill="#999999"/>
+<text x="557" y="219" font-size="11" fill="#202B3A" text-anchor="end">DOUT</text>
+<text x="570.0" y="211" font-size="9" fill="#8D2323" text-anchor="middle">6</text>
+<path d="M 580 260 h -20" fill="none" stroke="#8D2323" stroke-width="1.2"/><circle cx="580" cy="260" r="1.8" fill="#999999"/>
+<text x="557" y="264" font-size="11" fill="#202B3A" text-anchor="end">GND</text>
+<text x="570.0" y="256" font-size="9" fill="#8D2323" text-anchor="middle">5</text>
+<polyline points="285 170 390 170" fill="none" stroke="#008800" stroke-width="1.5"/>
+<circle cx="310" cy="170" r="1.6" fill="#0000CC"/><text x="312" y="165" font-size="11" fill="#0000CC" text-anchor="start">SENSOR_AIN</text>
+<polyline points="390 125 325 125" fill="none" stroke="#008800" stroke-width="1.5"/>
+<circle cx="325" cy="125" r="1.6" fill="#0000CC"/><text x="327" y="120" font-size="11" fill="#0000CC" text-anchor="start">+5V</text>
+<polyline points="390 215 325 215" fill="none" stroke="#008800" stroke-width="1.5"/>
+<circle cx="325" cy="215" r="1.6" fill="#0000CC"/><text x="327" y="210" font-size="11" fill="#0000CC" text-anchor="start">+5V</text>
+<polyline points="390 260 325 260" fill="none" stroke="#008800" stroke-width="1.5"/>
+<circle cx="325" cy="260" r="1.6" fill="#0000CC"/><text x="327" y="255" font-size="11" fill="#0000CC" text-anchor="start">VREF</text>
+<polyline points="580 125 650 125" fill="none" stroke="#008800" stroke-width="1.5"/>
+<circle cx="610" cy="125" r="1.6" fill="#0000CC"/><text x="612" y="120" font-size="11" fill="#0000CC" text-anchor="start">SCLK</text>
+<polyline points="580 170 650 170" fill="none" stroke="#008800" stroke-width="1.5"/>
+<circle cx="610" cy="170" r="1.6" fill="#0000CC"/><text x="612" y="165" font-size="11" fill="#0000CC" text-anchor="start">CS</text>
+<polyline points="580 260 650 260" fill="none" stroke="#008800" stroke-width="1.5"/>
+<circle cx="610" cy="260" r="1.6" fill="#0000CC"/><text x="612" y="255" font-size="11" fill="#0000CC" text-anchor="start">GND</text>
+<rect x="706" y="208" width="48" height="14" fill="none" stroke="#8D2323" stroke-width="1"/>
+<text x="730" y="195" font-size="12.0" fill="#000080" text-anchor="middle" font-weight="normal">R1</text>
+<text x="730" y="239" font-size="12.0" fill="#000080" text-anchor="middle" font-weight="normal">10k*</text>
+<path d="M 686 215 h 20" fill="none" stroke="#8D2323" stroke-width="1.2"/><circle cx="686" cy="215" r="1.8" fill="#999999"/>
+<path d="M 774 215 h -20" fill="none" stroke="#8D2323" stroke-width="1.2"/><circle cx="774" cy="215" r="1.8" fill="#999999"/>
+<polyline points="580 215 686 215" fill="none" stroke="#008800" stroke-width="1.5"/>
+<circle cx="590" cy="215" r="1.6" fill="#0000CC"/><text x="592" y="210" font-size="11" fill="#0000CC" text-anchor="start">DOUT_RAW</text>
+<polyline points="774 215 860 215" fill="none" stroke="#008800" stroke-width="1.5"/>
+<polyline points="860 215 1000 215" fill="none" stroke="#008800" stroke-width="1.5"/>
+<circle cx="900" cy="215" r="1.6" fill="#0000CC"/><text x="902" y="210" font-size="11" fill="#0000CC" text-anchor="start">DOUT_3V</text>
+<rect x="853" y="266" width="14" height="48" fill="none" stroke="#8D2323" stroke-width="1"/>
+<text x="876" y="286" font-size="12.0" fill="#000080" text-anchor="start" font-weight="normal">R2</text>
+<text x="876" y="302" font-size="12.0" fill="#000080" text-anchor="start" font-weight="normal">15k*</text>
+<path d="M 860 246 v 20" fill="none" stroke="#8D2323" stroke-width="1.2"/><circle cx="860" cy="246" r="1.8" fill="#999999"/>
+<path d="M 860 334 v -20" fill="none" stroke="#8D2323" stroke-width="1.2"/><circle cx="860" cy="334" r="1.8" fill="#999999"/>
+<polyline points="860 215 860 246" fill="none" stroke="#008800" stroke-width="1.5"/>
+<circle cx="860" cy="215" r="2.8" fill="#008800"/>
+<polyline points="860 334 860 365" fill="none" stroke="#008800" stroke-width="1.5"/>
+<circle cx="860" cy="365" r="1.6" fill="#0000CC"/><text x="862" y="360" font-size="11" fill="#0000CC" text-anchor="start">GND</text>
+<text x="900" y="240" font-size="12.0" fill="#202B3A" text-anchor="start" font-weight="normal">3.0 V nominal</text>
+<polyline points="446 356 474 356" fill="none" stroke="#8D2323" stroke-width="1"/>
+<polyline points="446 364 474 364" fill="none" stroke="#8D2323" stroke-width="1"/>
+<text x="479" y="352" font-size="12.0" fill="#000080" text-anchor="start" font-weight="normal">C1</text>
+<text x="479" y="368" font-size="12.0" fill="#000080" text-anchor="start" font-weight="normal">4.7uF*</text>
+<path d="M 460 336 v 20" fill="none" stroke="#8D2323" stroke-width="1.2"/><circle cx="460" cy="336" r="1.8" fill="#999999"/>
+<path d="M 460 384 v -20" fill="none" stroke="#8D2323" stroke-width="1.2"/><circle cx="460" cy="384" r="1.8" fill="#999999"/>
+<text x="440" y="349" font-size="12.0" fill="#8D2323" text-anchor="start" font-weight="normal">+</text>
+<polyline points="460 336 460 315" fill="none" stroke="#008800" stroke-width="1.5"/>
+<circle cx="460" cy="315" r="1.6" fill="#0000CC"/><text x="462" y="310" font-size="11" fill="#0000CC" text-anchor="start">VREF</text>
+<polyline points="460 384 460 405" fill="none" stroke="#008800" stroke-width="1.5"/>
+<circle cx="460" cy="405" r="1.6" fill="#0000CC"/><text x="462" y="400" font-size="11" fill="#0000CC" text-anchor="start">GND</text>
+<text x="40" y="255" font-size="12.0" fill="#202B3A" text-anchor="start" font-weight="normal">Sensor supply routing and</text>
+<text x="40" y="270" font-size="12.0" fill="#202B3A" text-anchor="start" font-weight="normal">element type not identified.</text>
+<text x="40" y="285" font-size="12.0" fill="#202B3A" text-anchor="start" font-weight="normal">S1 numbers are logical only.</text>
+<text x="40" y="310" font-size="12.0" fill="#202B3A" text-anchor="start" font-weight="normal">SHDN high and REF capacitor</text>
+<text x="40" y="325" font-size="12.0" fill="#202B3A" text-anchor="start" font-weight="normal">connections are inferred.*</text>
+<polyline points="40 430 1040 430" fill="none" stroke="#B5C1CB" stroke-width="1"/>
+<text x="40" y="453" font-size="16.0" fill="#202B3A" text-anchor="start" font-weight="bold">Custom DB25 harness (mated pair) to Pi 40-pin header</text>
+<rect x="145" y="500" width="185" height="160" fill="#FFFDF3" stroke="#8D2323" stroke-width="1"/>
+<text x="145" y="482" font-size="12.0" fill="#000080" text-anchor="start" font-weight="bold">J1</text>
+<text x="175" y="482" font-size="12.0" fill="#000080" text-anchor="start" font-weight="normal">DB25 used pins</text>
+<path d="M 350 520 h -20" fill="none" stroke="#8D2323" stroke-width="1.2"/><circle cx="350" cy="520" r="1.8" fill="#999999"/>
+<text x="327" y="524" font-size="11" fill="#202B3A" text-anchor="end">CS</text>
+<text x="340.0" y="516" font-size="9" fill="#8D2323" text-anchor="middle">2</text>
+<path d="M 350 550 h -20" fill="none" stroke="#8D2323" stroke-width="1.2"/><circle cx="350" cy="550" r="1.8" fill="#999999"/>
+<text x="327" y="554" font-size="11" fill="#202B3A" text-anchor="end">SCLK</text>
+<text x="340.0" y="546" font-size="9" fill="#8D2323" text-anchor="middle">3</text>
+<path d="M 350 580 h -20" fill="none" stroke="#8D2323" stroke-width="1.2"/><circle cx="350" cy="580" r="1.8" fill="#999999"/>
+<text x="327" y="584" font-size="11" fill="#202B3A" text-anchor="end">DOUT_3V</text>
+<text x="340.0" y="576" font-size="9" fill="#8D2323" text-anchor="middle">12</text>
+<path d="M 350 610 h -20" fill="none" stroke="#8D2323" stroke-width="1.2"/><circle cx="350" cy="610" r="1.8" fill="#999999"/>
+<text x="327" y="614" font-size="11" fill="#202B3A" text-anchor="end">GND</text>
+<text x="340.0" y="606" font-size="9" fill="#8D2323" text-anchor="middle">16</text>
+<path d="M 350 640 h -20" fill="none" stroke="#8D2323" stroke-width="1.2"/><circle cx="350" cy="640" r="1.8" fill="#999999"/>
+<text x="327" y="644" font-size="11" fill="#202B3A" text-anchor="end">+5V</text>
+<text x="340.0" y="636" font-size="9" fill="#8D2323" text-anchor="middle">17</text>
+<rect x="770" y="500" width="215" height="160" fill="#FFFDF3" stroke="#8D2323" stroke-width="1"/>
+<text x="770" y="482" font-size="12.0" fill="#000080" text-anchor="start" font-weight="bold">J2</text>
+<text x="800" y="482" font-size="12.0" fill="#000080" text-anchor="start" font-weight="normal">Pi header used pins</text>
+<path d="M 750 520 h 20" fill="none" stroke="#8D2323" stroke-width="1.2"/><circle cx="750" cy="520" r="1.8" fill="#999999"/>
+<text x="773" y="524" font-size="11" fill="#202B3A" text-anchor="start">GPIO8 / CS</text>
+<text x="760.0" y="516" font-size="9" fill="#8D2323" text-anchor="middle">24</text>
+<path d="M 750 550 h 20" fill="none" stroke="#8D2323" stroke-width="1.2"/><circle cx="750" cy="550" r="1.8" fill="#999999"/>
+<text x="773" y="554" font-size="11" fill="#202B3A" text-anchor="start">GPIO11 / SCLK</text>
+<text x="760.0" y="546" font-size="9" fill="#8D2323" text-anchor="middle">23</text>
+<path d="M 750 580 h 20" fill="none" stroke="#8D2323" stroke-width="1.2"/><circle cx="750" cy="580" r="1.8" fill="#999999"/>
+<text x="773" y="584" font-size="11" fill="#202B3A" text-anchor="start">GPIO9 / DOUT</text>
+<text x="760.0" y="576" font-size="9" fill="#8D2323" text-anchor="middle">21</text>
+<path d="M 750 610 h 20" fill="none" stroke="#8D2323" stroke-width="1.2"/><circle cx="750" cy="610" r="1.8" fill="#999999"/>
+<text x="773" y="614" font-size="11" fill="#202B3A" text-anchor="start">GND</text>
+<text x="760.0" y="606" font-size="9" fill="#8D2323" text-anchor="middle">6</text>
+<path d="M 750 640 h 20" fill="none" stroke="#8D2323" stroke-width="1.2"/><circle cx="750" cy="640" r="1.8" fill="#999999"/>
+<text x="773" y="644" font-size="11" fill="#202B3A" text-anchor="start">5V</text>
+<text x="760.0" y="636" font-size="9" fill="#8D2323" text-anchor="middle">2</text>
+<polyline points="350 520 750 520" fill="none" stroke="#008800" stroke-width="1.5"/>
+<circle cx="380" cy="520" r="1.6" fill="#0000CC"/><text x="382" y="515" font-size="11" fill="#0000CC" text-anchor="start">CS</text>
+<text x="570" y="515" font-size="10.7" fill="#202B3A" text-anchor="middle" font-weight="normal">Blue</text>
+<polyline points="350 550 750 550" fill="none" stroke="#008800" stroke-width="1.5"/>
+<circle cx="380" cy="550" r="1.6" fill="#0000CC"/><text x="382" y="545" font-size="11" fill="#0000CC" text-anchor="start">SCLK</text>
+<text x="570" y="545" font-size="10.7" fill="#202B3A" text-anchor="middle" font-weight="normal">White/Blue</text>
+<polyline points="350 580 750 580" fill="none" stroke="#008800" stroke-width="1.5"/>
+<circle cx="380" cy="580" r="1.6" fill="#0000CC"/><text x="382" y="575" font-size="11" fill="#0000CC" text-anchor="start">DOUT_3V</text>
+<text x="570" y="575" font-size="10.7" fill="#202B3A" text-anchor="middle" font-weight="normal">Brown</text>
+<polyline points="350 610 750 610" fill="none" stroke="#008800" stroke-width="1.5"/>
+<circle cx="380" cy="610" r="1.6" fill="#0000CC"/><text x="382" y="605" font-size="11" fill="#0000CC" text-anchor="start">GND</text>
+<text x="570" y="605" font-size="10.7" fill="#202B3A" text-anchor="middle" font-weight="normal">White/Orange</text>
+<polyline points="350 640 750 640" fill="none" stroke="#008800" stroke-width="1.5"/>
+<circle cx="380" cy="640" r="1.6" fill="#0000CC"/><text x="382" y="635" font-size="11" fill="#0000CC" text-anchor="start">+5V</text>
+<text x="570" y="635" font-size="10.7" fill="#202B3A" text-anchor="middle" font-weight="normal">Orange</text>
+<text x="40" y="689" font-size="12.0" fill="#202B3A" text-anchor="start" font-weight="normal">* R1/R2 nominal recommended values; measure installed resistors. C1 and SHDN topology inferred. VREF nominal 4.096 V.</text>
+<text x="40" y="707" font-size="12.0" fill="#B91C1C" text-anchor="start" font-weight="bold">DB25 pins 16/17 are repurposed: NEVER connect this modified assembly to a legacy PC parallel port.</text>
+<text x="40" y="725" font-size="12.0" fill="#202B3A" text-anchor="start" font-weight="normal">Read-only bench test; no humidity calibration, no pressure rating or equipment control implied.</text>
+</svg>
