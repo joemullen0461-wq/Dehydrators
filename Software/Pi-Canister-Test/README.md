@@ -134,3 +134,37 @@ python3 dashboard.py --kiosk --fast-hz 10
 ```
 
 If the MAX187 source is unavailable, launch its working installer first. The main dashboard remains usable if the humidity service or calibration is unavailable. New hardware integration has been tested with simulated HTTP input; actual physical deployment and reference calibration must be verified on the Pi.
+
+## Standalone humidity history (HDMI kiosk)
+
+For room-air or humidity-only duration logging, use the separate monitor instead of
+the ETI controller dashboard:
+
+```bash
+cd ~/Dehydrators && git pull --ff-only
+cd Software/Pi-Canister-Test
+bash launch_humidity.sh
+```
+
+The launcher closes the ETI dashboard server and its dedicated Chromium kiosk,
+but deliberately leaves any existing ETI test logger running. To finish that
+test first, use Stop & Save on the ETI dashboard. It also leaves the existing
+MAX187 acquisition service on port 8787 untouched. If MAX187 is unavailable,
+the monitor shows an error instead of inventing sensor readings.
+
+The monitor runs on loopback port 8788; it records at approximately 1 Hz to
+`~/.local/share/ewj-humidity/humidity.csv`, appends across restarts, and starts
+its history at the first standalone observation (it does not import old ETI
+sessions). The X axis grows automatically. Switch the chart between estimated
+RH and raw voltage; Export CSV returns the original recorded observations,
+calibration metadata and invalid readings. The existing provisional calibration
+is used, so it is not a measured absolute RH reference. For a fresh independent
+history, stop the monitor and start it with `--data /path/to/new/folder`.
+To stop logging cleanly, run:
+
+```bash
+pkill -TERM -u "$(id -u)" -f '[p]ython3 .*humidity_monitor\.py' || true
+pkill -TERM -u "$(id -u)" -f '[e]wj-humidity-chromium' || true
+```
+
+No original test files or sensor firmware are changed.

@@ -293,7 +293,7 @@ def make_handler(logs, station=None):
     return Handler
 
 
-def launch_kiosk(url):
+def launch_kiosk(url, profile="eti-dashboard-chromium"):
     browser = next((shutil.which(n) for n in ("chromium","chromium-browser","google-chrome","firefox-esr","firefox") if shutil.which(n)), None)
     if browser is None:
         print("No supported browser found. Open "+url+" in the Pi desktop browser.", flush=True)
@@ -311,7 +311,7 @@ def launch_kiosk(url):
         env.setdefault("XAUTHORITY", str(authority))
     cmd = [browser, "--kiosk", url] if "firefox" in Path(browser).name else [
         browser, "--kiosk", "--no-first-run", "--disable-session-crashed-bubble",
-        "--user-data-dir="+str(Path.home()/".cache"/"eti-dashboard-chromium"), url]
+        "--user-data-dir="+str(Path.home()/".cache"/profile), url]
     try:
         return subprocess.Popen(cmd, env=env, start_new_session=True)
     except OSError as e:

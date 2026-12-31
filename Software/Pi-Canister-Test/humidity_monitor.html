@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>EWJ Humidity History</title>
+<style>
+:root{color-scheme:dark;font-family:system-ui,sans-serif;background:#0c1420;color:#e7edf6;font-size:16px}*{box-sizing:border-box}body{margin:0;min-height:100vh;display:flex;flex-direction:column;padding:clamp(16px,3vw,40px);gap:18px}header,.plothead,footer{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap}h1,h2,p{margin:0}h1{font-size:clamp(20px,3vw,32px);letter-spacing:-.04em;font-weight:650}h2{font-size:18px;font-weight:600}small,.muted{color:#9aacbf}a,button{color:#e7edf6;font:inherit;background:#192b40;border:1px solid #33485d;border-radius:8px;padding:10px 15px;text-decoration:none;cursor:pointer}button.active{background:#185f70;border-color:#62d0e2}button:focus-visible,a:focus-visible{outline:2px solid #62d0e2}.stats{display:grid;grid-template-columns:1.4fr 1fr 1fr;gap:12px}.card{background:#111f30;border:1px solid #28394d;border-radius:12px;padding:20px}.label{text-transform:uppercase;color:#9aacbf;font-size:12px;letter-spacing:.08em}.big{font-size:clamp(32px,5vw,64px);line-height:1.22;font-variant-numeric:tabular-nums;font-weight:600;color:#8fe0e6}.big span{font-size:.38em;color:#9aacbf}.status{font-size:13px;color:#8ee4ae}.status.bad{color:#ffad94}.graph{flex:1;display:flex;flex-direction:column;min-height:300px;gap:16px}.plothead div{display:flex;gap:6px;flex-wrap:wrap}canvas{display:block;flex:1;width:100%;min-height:240px;height:clamp(260px,50vh,900px)}footer{font-size:13px}#warning{color:#f1bc82}@media(max-width:650px){body{padding:12px}.card{padding:12px}.stats{grid-template-columns:1fr 1fr}.stats>div:first-child{grid-column:span 2}.graph{min-height:300px}}
+</style></head><body>
+<header><h1>Humidity history</h1><div id="state" class="status">Connecting…</div></header>
+<section class="stats"><div class="card"><div class="label">Estimated relative humidity</div><div class="big" id="rh">— <span>% RH</span></div><small>Provisional calibration</small></div><div class="card"><div class="label">Sensor voltage</div><div class="big" id="v">— <span>V</span></div><small id="counts">ADC counts: —</small></div><div class="card"><div class="label">History duration</div><div class="big" id="elapsed">—</div><small id="since">Waiting for data</small></div></section>
+<section class="card graph"><div class="plothead"><div><h2 id="graphTitle">Relative humidity · %</h2></div><div><button id="humidity" class="active" aria-pressed="true">Humidity</button><button id="voltage" aria-pressed="false">Voltage</button><a href="/humidity.csv">Export CSV</a></div></div><canvas id="chart" aria-label="Historical humidity chart"></canvas><small id="range">Automatic duration scaling · full history</small></section>
+<footer><span id="warning">Estimated RH is not independently calibrated.</span><span id="info" class="muted">Logging to local CSV every second.</span></footer>
+<script>
+const $=id=>document.getElementById(id);let data=null,mode="rh_est_pct";
+const number=v=>v==null||v===""?NaN:Number(v),fmt=(v,d)=>Number.isFinite(number(v))?number(v).toFixed(d):"—";
+function duration(t){t=Math.max(0,t);if(t<60)return Math.floor(t)+"s";if(t<3600)return Math.floor(t/60)+"m "+Math.floor(t%60)+"s";if(t<86400)return Math.floor(t/3600)+"h "+Math.floor(t%3600/60)+"m";return Math.floor(t/86400)+"d "+Math.floor(t%86400/3600)+"h"}
+function tickTime(t){return t<60?Math.round(t)+"s":t<3600?+(t/60).toFixed(1)+"m":t<86400?+(t/3600).toFixed(1)+"h":+(t/86400).toFixed(1)+"d"}
+function setMode(next){mode=next;const rh=mode==="rh_est_pct";$("humidity").classList.toggle("active",rh);$("humidity").setAttribute("aria-pressed",rh);$("voltage").classList.toggle("active",!rh);$("voltage").setAttribute("aria-pressed",!rh);$("graphTitle").textContent=rh?"Relative humidity · %":"Raw sensor voltage · V";draw()}
+$("humidity").onclick=()=>setMode("rh_est_pct");$("voltage").onclick=()=>setMode("voltage");
+function draw(){
+ const c=$("chart"),r=c.getBoundingClientRect(),dpr=window.devicePixelRatio||1,W=r.width,H=r.height;if(W<100||H<100)return;
+ c.width=Math.round(W*dpr);c.height=Math.round(H*dpr);const ctx=c.getContext("2d");ctx.scale(dpr,dpr);ctx.font="13px system-ui";
+ const lo=data?.start_ms??Date.now(),hi=data?.end_ms??lo+60000;
+ const points=(data?.history||[]).map(x=>({t:Date.parse(x.timestamp_utc),v:x.valid==="True"?number(x[mode]):NaN})).filter(p=>p.t>=lo&&p.t<=hi);
+ const vals=points.filter(p=>Number.isFinite(p.v)).map(p=>p.v),rh=mode==="rh_est_pct";
+ let min=0,max=rh?100:4.096;
+ if(vals.length){const a=Math.min(...vals),b=Math.max(...vals),padding=Math.max(rh?.5:.005,(b-a)*.12);const raw=(b-a+2*padding)/5,pow=10**Math.floor(Math.log10(raw)),step=[1,2,2.5,5,10].find(x=>x*pow>=raw)*pow;min=Math.floor((a-padding)/step)*step;max=Math.ceil((b+padding)/step)*step}
+ const L=65,R=18,T=12,B=31,w=W-L-R,h=H-T-B,x=t=>L+(t-lo)/(hi-lo)*w,y=v=>T+(max-v)/(max-min)*h;
+ ctx.strokeStyle="#2a3a4d";ctx.fillStyle="#9aacbf";ctx.textBaseline="middle";ctx.textAlign="right";
+ for(let i=0;i<=5;i++){const v=min+(max-min)*i/5, yy=y(v);ctx.beginPath();ctx.moveTo(L,yy);ctx.lineTo(W-R,yy);ctx.stroke();ctx.fillText(v.toFixed(rh?1:3),L-9,yy)}
+ const n=W<480?3:6;for(let i=0;i<=n;i++){const xx=L+w*i/n;ctx.beginPath();ctx.moveTo(xx,T);ctx.lineTo(xx,H-B);ctx.stroke();ctx.textAlign=i===0?"left":i===n?"right":"center";ctx.fillText(tickTime((hi-lo)/1000*i/n),xx,H-10)}
+ ctx.save();ctx.beginPath();ctx.rect(L,T,w,h);ctx.clip();ctx.lineWidth=1.8;ctx.strokeStyle="#79dfe6";ctx.beginPath();let prev=null;
+ for(const p of points){if(!Number.isFinite(p.v)){prev=null;continue}const xx=x(p.t),yy=y(p.v);if(!prev||p.t-prev.t>Math.max(4500,(data?.bucket_s||1)*2500)){ctx.moveTo(xx,yy);ctx.lineTo(xx+.6,yy)}else ctx.lineTo(xx,yy);prev=p}ctx.stroke();ctx.restore();
+ if(!vals.length){ctx.fillStyle="#9aacbf";ctx.textAlign="center";ctx.fillText("Waiting for valid humidity samples",W/2,H/2)}
+}
+function render(s){data=s;const c=s.current,valid=c?.valid===true,ok=valid&&Number.isFinite(number(c.rh_est_pct));
+ $("rh").innerHTML=fmt(ok?c.rh_est_pct:null,2)+' <span>% RH</span>';$("v").innerHTML=fmt(valid?c.voltage_v:null,3)+' <span>V</span>';$("counts").textContent="ADC counts: "+fmt(valid?c.adc_counts:null,0);
+ $("elapsed").textContent=duration(s.elapsed_s);$("since").textContent="Since "+new Date(s.start_ms).toLocaleString();$("state").textContent=s.error?"LOGGING ERROR":valid?"● Recording · 1 Hz":"● Sensor unavailable";$("state").classList.toggle("bad",!valid||!!s.error);
+ $("range").textContent="Full history · elapsed time · "+(s.indexed?"auto-scaled, extrema retained":"indexing older CSV history…");
+ $("warning").textContent=s.error||c?.error||c?.estimate_error||"Provisional RH estimate · raw voltage is the measured value.";
+ $("info").textContent="History is saved locally, including across restarts.";draw();
+}
+async function poll(){try{const r=await fetch("/api/status",{cache:"no-store"});if(!r.ok)throw Error();render(await r.json())}catch(e){$("state").textContent="Monitor unavailable";$("state").classList.add("bad");$("warning").textContent="Connection lost; displayed values may be stale."}finally{setTimeout(poll,1000)}}
+new ResizeObserver(draw).observe($("chart"));poll();
+</script></body></html>
