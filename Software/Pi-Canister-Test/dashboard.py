@@ -20,7 +20,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit, parse_qs
 from test_station import Station, sessions, session_path
-from humidity import calibration, read_source, read_session, json_rows
+from humidity import calibration, read_source, json_rows
+from duration_trends import timestamp, indexed_rows, clip_rows
 
 ROOT = Path(__file__).resolve().parent
 MAX_TAIL = 500_000
@@ -71,104 +72,78 @@ def auto_window(elapsed):
     return math.ceil(elapsed/604800)*604800
 
 
-def historical_trend(path, latest_utc, start_utc, range_name, window=None):
-    """Downsample in time buckets, retaining both pressure and duty extrema."""
-    durations={"6h":21600,"24h":86400,"all":None}
-    try:
-        end=dt.datetime.fromisoformat(latest_utc).timestamp()
-        start=(dt.datetime.fromisoformat(start_utc).timestamp() if start_utc else end-1800)
-        span=window or durations[range_name] or max(60,end-start)
-        cutoff=end-span
-        width=max(1,span/300)
-        buckets={}
-        with path.open(newline="",encoding="utf-8") as f:
-            for row in csv.DictReader(f):
-                try:
-                    t=dt.datetime.fromisoformat(row["timestamp_utc"]).timestamp()
-                    if t < cutoff: continue
-                    bucket=int((t-cutoff)/width)
-                    b=buckets.setdefault(bucket,{})
-                    if row.get("valid")!="True":
-                        b.setdefault("invalid",row)
-                        continue
-                    b.setdefault("first",row)
-                    b["last"]=row
-                    for field in ("pressure_mbar","duty_pct"):
-                        x=float(row[field])
-                        if field+"min" not in b or x<float(b[field+"min"][field]):
-                            b[field+"min"]=row
-                        if field+"max" not in b or x>float(b[field+"max"][field]):
-                            b[field+"max"]=row
-                except (KeyError,ValueError,TypeError):
-                    continue
-        unique={r["timestamp_utc"]:r for b in buckets.values() for r in b.values()}
-        return sorted(unique.values(),key=lambda r:r["timestamp_utc"]),span
-    except (OSError,KeyError,TypeError,ValueError):
-        return [],1800
-
-
-def snapshot(root, sid=None, range_name="auto", trend_cache=None):
+def snapshot(root, sid=None, range_name="auto", trend_cache=None, active_id=None):
     p = session_path(root, sid) if sid else latest_session(root)
     if p is None:
         return {"session": None, "rows": [], "summary": {}, "events": [], "age_s": None}
+    if trend_cache is None: trend_cache = {}
     rows = tail_rows(p/"telemetry.csv")
+    fast_rows = tail_rows(p/"fast.csv",limit=650)
+    humidity_rows = tail_rows(p/"humidity.csv",limit=650)
     summary = load_json(p/"summary.json", {})
     events = load_json(p/"events.json", [])
-    fast=load_json(p/"fast-summary.json",{}) or {}
-    fast_rows=tail_rows(p/"fast.csv",limit=650)
-    fast_age=None
-    if fast_rows:
-        try: fast_age=max(0,(dt.datetime.now(dt.timezone.utc)-dt.datetime.fromisoformat(fast_rows[-1]["timestamp_utc"])).total_seconds())
-        except (ValueError,TypeError): pass
-    age = None
-    if rows:
-        try:
-            timestamp = dt.datetime.fromisoformat(rows[-1]["timestamp_utc"])
-            age = max(0, (dt.datetime.now(dt.timezone.utc)-timestamp).total_seconds())
-        except (ValueError, TypeError):
-            pass
-    span=1800
-    trend=rows
-    if rows:
-        try:
-            start=summary.get("start_utc")
-            if not start:
-                with (p/"telemetry.csv").open(newline="",encoding="utf-8") as f:
-                    start=next(csv.DictReader(f),{}).get("timestamp_utc")
-            first=dt.datetime.fromisoformat(start or rows[0]["timestamp_utc"]).timestamp()
-            end=dt.datetime.fromisoformat(rows[-1]["timestamp_utc"]).timestamp()
-            if range_name=="auto":
-                span=auto_window(max(0,end-first))
-            elif range_name=="all":
-                span=max(60,end-first)
-            else:
-                span={"30m":1800,"6h":21600,"24h":86400}.get(range_name,1800)
-            # Tail is enough if it reaches the left side of the requested view.
-            tail_start=dt.datetime.fromisoformat(rows[0]["timestamp_utc"]).timestamp()
-            if tail_start>max(first,end-span)+0.01:
-                key=(p.name,range_name,0 if range_name=="all" else span)
-                cached=trend_cache.get(key) if trend_cache is not None else None
-                now=time.monotonic()
-                if cached and now-cached[0]<15:
-                    old=cached[1]
-                else:
-                    old,_=historical_trend(p/"telemetry.csv",rows[-1]["timestamp_utc"],summary.get("start_utc"),range_name,span)
-                    if trend_cache is not None:
-                        # Keep bounded memory for many recalled tests/ranges.
-                        if len(trend_cache)>=12: trend_cache.clear()
-                        trend_cache[key]=(now,old)
-                merged={r["timestamp_utc"]:r for r in old+rows}
-                trend=sorted(merged.values(),key=lambda r:r["timestamp_utc"])
-        except (OSError,ValueError,TypeError,KeyError):
-            pass
-    return {"session": p.name, "rows": rows, "trend":trend, "trend_window_s":span, "summary": summary, "fast":fast, "fast_rows":fast_rows, "fast_age_s":fast_age,
-            "events": events[-500:] if isinstance(events,list) else [], "event_count":len(events) if isinstance(events,list) else 0, "age_s": age}
+    fast = load_json(p/"fast-summary.json",{}) or {}
+    now = time.time()
+    def last_time(sequence):
+        return timestamp(sequence[-1].get("timestamp_utc")) if sequence else None
+    def age(sequence):
+        t = last_time(sequence)
+        return max(0,now-t) if t is not None else None
+    end_times = [last_time(r) for r in (rows, fast_rows, humidity_rows)]
+    end_times.append(timestamp(summary.get("stopped_utc")))
+    start = timestamp(summary.get("start_utc"))
+    if start is None:
+        first_times = []
+        for name in ("telemetry.csv","fast.csv","humidity.csv"):
+            try:
+                with (p/name).open(newline="",encoding="utf-8") as f:
+                    first = timestamp(next(csv.DictReader(f),{}).get("timestamp_utc"))
+                    if first is not None: first_times.append(first)
+            except (OSError,ValueError,csv.Error): pass
+        if first_times: start = min(first_times)
+    end = max((v for v in end_times if v is not None),default=start if start is not None else now)
+    if active_id == p.name and not summary.get("stopped_utc"): end = max(end,now)
+    if start is None: start = end
+    end = max(start,end)
+    elapsed = end-start
+    if range_name == "auto":
+        span = auto_window(elapsed)
+        left = start
+    elif range_name == "all":
+        span = max(60,elapsed)
+        left = start
+    else:
+        span = {"60s":60,"30m":1800,"6h":21600,"24h":86400}.get(range_name,1800)
+        left = max(start,end-span)
+    right = left+span
+    timeline = {"start_utc_ms":start*1000,"left_utc_ms":left*1000,"right_utc_ms":right*1000,
+                "elapsed_s":elapsed,"range":range_name}
+    # Every session graph uses the identical time origin and window.
+    # The 60-second zoom retains the full raw tail at the supported 1–10 Hz.
+    history_ready = True
+    widths = {}
+    traces = {}
+    for name, tail in (("telemetry.csv",rows),("fast.csv",fast_rows),("humidity.csv",humidity_rows)):
+        if range_name == "60s":
+            traces[name] = clip_rows(tail,left,right)
+            widths[name] = 0
+        else:
+            trace,ready,width = indexed_rows(p/name, max(elapsed,60),left,right,tail,trend_cache)
+            traces[name] = trace
+            widths[name] = width
+            history_ready = history_ready and ready
+    return {"session":p.name,"rows":rows,"trend":traces["telemetry.csv"],"trend_window_s":span,
+            "timeline":timeline,"history_ready":history_ready,"trend_widths":widths,
+            "summary":summary,"fast":fast,"fast_rows":fast_rows,"fast_trend":traces["fast.csv"],
+            "fast_age_s":age(fast_rows),"humidity_trend":traces["humidity.csv"],
+            "humidity_current":humidity_rows[-1] if humidity_rows else None,
+            "humidity_recorded":(p/"humidity.csv").is_file(),
+            "events":events[-500:] if isinstance(events,list) else [],"event_count":len(events) if isinstance(events,list) else 0,"age_s":age(rows)}
 
 
 def make_handler(logs, station=None):
     station = station or Station(logs, ROOT/"eti_test.py")
     trend_cache = {}
-    humidity_cache = {}
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
             url = urlsplit(self.path)
@@ -178,9 +153,10 @@ def make_handler(logs, station=None):
                 if url.path == "/":
                     self.send(200, "text/html; charset=utf-8", (ROOT/"dashboard.html").read_bytes())
                 elif url.path == "/api/status":
-                    data = snapshot(logs, sid, q.get("range",["auto"])[0],trend_cache)
-                    data["active"] = station.active()
-                    aid=data["active"].get("id") if data["active"].get("running") else None
+                    active = station.active()
+                    aid=active.get("id") if active.get("running") else None
+                    data = snapshot(logs, sid, q.get("range",["auto"])[0],trend_cache,aid)
+                    data["active"] = active
                     if aid and aid!=data.get("session"):
                         try:
                             live_events=load_json(session_path(logs,aid)/"events.json",[])
@@ -194,18 +170,21 @@ def make_handler(logs, station=None):
                         recorded_cal=(data.get("summary",{}).get("external_humidity") or {}).get("calibration")
                         cal=recorded_cal if (archive or aid==data.get("session")) and recorded_cal else calibration()
                         span=data.get("trend_window_s",1800)
-                        recorded=read_session(session_path(logs,data["session"]),span,humidity_cache) if data.get("session") and (archive or aid==data["session"]) else None
+                        recorded=data.pop("humidity_recorded",False)
+                        recorded_rows=data.pop("humidity_trend",[])
+                        recorded_current=data.pop("humidity_current",None)
                         if archive:
                             data["humidity"]={"mode":"archive","calibration":recorded_cal,
-                                "current":recorded["current"] if recorded else None,
-                                "rows":json_rows(recorded["rows"]) if recorded else [],"window_s":span,
-                                "recorded":bool(recorded and recorded["available"])}
+                                "current":recorded_current,"rows":json_rows(recorded_rows),
+                                "window_s":span,"timeline":data.get("timeline"),"recorded":recorded}
                         else:
                             current,history=read_source(cal,include_history=True)
-                            rows=recorded["rows"] if recorded and recorded["rows"] else history
+                            # Use session records for duration history; without recorded
+                            # history, show the separate live source explicitly.
                             data["humidity"]={"mode":"live","calibration":cal,"current":current,
-                                "rows":json_rows(rows),"window_s":span if recorded and recorded["rows"] else 60,
-                                "recorded":bool(recorded and recorded["available"])}
+                                "rows":json_rows(recorded_rows if recorded else history),
+                                "window_s":span if recorded else 60,"recorded":recorded,
+                                "timeline":data.get("timeline") if recorded else None}
                     except (OSError,ValueError,KeyError,TypeError) as exc:
                         data["humidity"]={"mode":"archive" if archive else "live","current":None,"rows":[],
                                           "error":"Humidity configuration or history unavailable: "+str(exc),"recorded":False}

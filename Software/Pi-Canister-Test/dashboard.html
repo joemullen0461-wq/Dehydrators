@@ -39,9 +39,10 @@ header{display:flex;align-items:center;justify-content:space-between;gap:15px;pa
 <div class="card metric alarms"><div class="label">Active alarms</div><div id="alarms" class="value">—</div><small id="alarmtext">—</small></div>
 </div>
 </section>
+<section class="card line" style="flex-wrap:wrap"><div><h2>Graph time range</h2><small id="trendstatus" class="muted">Elapsed test time · waiting for samples</small></div><select id="range" aria-label="Time range for all test graphs"><option value="auto">Auto scale · full duration</option><option value="60s">Last 60 seconds</option><option value="30m">Last 30 minutes</option><option value="6h">Last 6 hours</option><option value="24h">Last 24 hours</option><option value="all">Whole test · exact span</option></select></section>
 <section class="card" id="humiditypanel"><div class="canhead tracehead"><h2>External humidity sensor <small>MAX187 · provisional estimate</small></h2><span id="humiditystate" class="status warn">WAITING FOR SENSOR</span></div><div class="humidity-grid" style="margin-top:12px"><div><div class="label">Estimated relative humidity</div><div id="rhvalue" class="value warn">—</div><small id="rhbasis">Uncalibrated</small></div><div><div class="label">Measured input voltage</div><div id="rhvolts" class="value">—</div><small id="rhcounts">ADC counts: —</small></div><div><h3>Estimated RH <small>%</small></h3><canvas id="rhplot" class="plot"></canvas></div><div><h3>Raw sensor voltage <small>V</small></h3><canvas id="rhvoltplot" class="plot"></canvas></div></div><div class="line humidity-meta"><span id="humiditynote">Weather-derived reference; actual humidity not established.</span><a id="humiditylink" class="action hidden" href="/download?file=humidity.csv">Humidity CSV</a></div></section>
-<section class="card" id="fastpanel"><div class="canhead tracehead"><h2>High-resolution pneumatic trace <small>last 60 seconds</small></h2><span id="faststatus" class="muted">Waiting for high-resolution samples</span></div><div class="tracecharts"><div><h3>Pressure <small>mbar · Q</small></h3><canvas id="fastpressure" class="plot"></canvas></div><div><h3>Pressurizing <small>0 = off · 1 = on</small></h3><canvas id="fastpump" class="plot"></canvas></div></div><div class="line fastfoot"><span id="fastmetrics">Starts: — · last burst: — · observed duty: —</span><a class="action" id="fastlink" href="/download?file=fast.csv">High-resolution CSV</a></div></section>
-<section class="graphs"><div class="card"><div class="charthead"><h2>Pressure <small>mbar</small></h2><select id="range" aria-label="Trend period"><option value="auto">Auto scale</option><option value="30m">30 min</option><option value="6h">6 hours</option><option value="24h">24 hours</option><option value="all">Whole test</option></select></div><canvas id="pressureplot" class="plot"></canvas></div><div class="card"><h2>Compressor duty <small>%</small></h2><canvas id="dutyplot" class="plot"></canvas></div></section>
+<section class="card" id="fastpanel"><div class="canhead tracehead"><h2>High-resolution pneumatic trace <small id="fastscale">duration trend</small></h2><span id="faststatus" class="muted">Waiting for high-resolution samples</span></div><div class="tracecharts"><div><h3>Pressure <small>mbar · Q</small></h3><canvas id="fastpressure" class="plot"></canvas></div><div><h3>Pressurizing <small>0 = off · 1 = on</small></h3><canvas id="fastpump" class="plot"></canvas></div></div><div class="line fastfoot"><span id="fastmetrics">Starts: — · last burst: — · observed duty: —</span><a class="action" id="fastlink" href="/download?file=fast.csv">High-resolution CSV</a></div></section>
+<section class="graphs"><div class="card"><div class="charthead"><h2>Pressure <small>mbar</small></h2></div><canvas id="pressureplot" class="plot"></canvas></div><div class="card"><h2>Compressor duty <small>%</small></h2><canvas id="dutyplot" class="plot"></canvas></div></section>
 <section class="card"><div class="canhead"><h2>Test evidence &amp; alerts</h2><span id="evidence" class="neutral">Not demonstrated</span></div><div id="events" class="events eventlog"><small>Waiting for observed transitions.</small></div></section>
 <footer class="foot"><span id="session" class="muted">No session</span><span class="muted">Read-only controller indications · External RH is provisional; no measured dew point or saturation</span><div class="controls"><a id="csvlink" href="/download?file=telemetry.csv">CSV log</a><a id="eventlink" href="/download?file=events.json">All alerts</a><a id="reportlink" href="/report" target="_blank" rel="noopener">Open test report</a></div></footer>
 </main>
@@ -109,11 +110,11 @@ function niceStep(v){
   const power=10**Math.floor(Math.log10(v)), scaled=v/power;
   return (scaled<=1?1:scaled<=2?2:scaled<=2.5?2.5:scaled<=5?5:10)*power;
 }
-function plot(id,rows,key,color,maxHint,windowS=1800,step=false,gapMs=null){
+function plot(id,rows,key,color,maxHint,windowS=1800,step=false,gapMs=null,timeline=null,dots=false){
   let canvas=$(id), rect=canvas.getBoundingClientRect(), scale=window.devicePixelRatio||1, W=Math.max(10,rect.width), H=Math.max(10,rect.height);
   canvas.width=W*scale;canvas.height=H*scale;let ctx=canvas.getContext("2d");ctx.scale(scale,scale);ctx.font="11px system-ui";ctx.lineWidth=1;
   windowS=Number.isFinite(windowS)&&windowS>0?windowS:1800;
-  let data=rows.map(r=>({x:Date.parse(r.timestamp_utc),y:valid(r)?n(r[key]):NaN})).filter(p=>Number.isFinite(p.x));let latest=data.at(-1)?.x||Date.now();let lo=latest-windowS*1000;data=data.filter(p=>p.x>=lo);
+  let data=rows.map(r=>({x:Date.parse(r.timestamp_utc),y:valid(r)?n(r[key]):NaN})).filter(p=>Number.isFinite(p.x));let latest=data.at(-1)?.x||Date.now();let lo=timeline?.left_utc_ms??(latest-windowS*1000),hi=timeline?.right_utc_ms??latest;windowS=Math.max(.001,(hi-lo)/1000);data=data.filter(p=>p.x>=lo&&p.x<=hi);
   let vals=data.filter(p=>Number.isFinite(p.y)).map(p=>p.y), min=0,max=maxHint,ticks=step?1:4;
   if(["pressure_mbar","voltage_v","rh_est_pct"].includes(key)&&vals.length){
     const a=Math.min(...vals),b=Math.max(...vals),floor=key==="voltage_v"?.005:key==="rh_est_pct"?.5:1,padding=Math.max(floor,(b-a)*.12);
@@ -126,10 +127,10 @@ function plot(id,rows,key,color,maxHint,windowS=1800,step=false,gapMs=null){
   ctx.strokeStyle="#2a415b";ctx.fillStyle="#9aadc4";ctx.textAlign="right";ctx.textBaseline="middle";
   for(let i=0;i<=ticks;i++){let y=padT+i*gh/ticks;ctx.beginPath();ctx.moveTo(padL,y);ctx.lineTo(W-padR,y);ctx.stroke();ctx.fillText(Number((max-(max-min)*i/ticks).toFixed(2)),padL-6,y)}
   let xticks=W<300?2:W<520?3:4;
-  for(let i=0;i<=xticks;i++){let x=padL+i*gw/xticks;ctx.beginPath();ctx.moveTo(x,padT);ctx.lineTo(x,padT+gh);ctx.stroke();ctx.textAlign=i===0?"left":i===xticks?"right":"center";ctx.fillText(i===xticks?"Latest":"-"+ageAxis(windowS*(1-i/xticks)),x,H-9)}
+  for(let i=0;i<=xticks;i++){let x=padL+i*gw/xticks;ctx.beginPath();ctx.moveTo(x,padT);ctx.lineTo(x,padT+gh);ctx.stroke();ctx.textAlign=i===0?"left":i===xticks?"right":"center";ctx.fillText(timeline?ageAxis(Math.max(0,(lo-timeline.start_utc_ms)/1000+windowS*i/xticks)):i===xticks?"Latest":"-"+ageAxis(windowS*(1-i/xticks)),x,H-9)}
   ctx.strokeStyle=color;ctx.lineWidth=2;ctx.beginPath();let prev=null;
   for(let p of data){if(!Number.isFinite(p.y)){prev=null;continue}let x=padL+(p.x-lo)/(windowS*1000)*gw,y=yAt(p.y);
-    if(!prev||p.x-prev.x>(gapMs??Math.max(15000,windowS*1000/300*2.5)))ctx.moveTo(x,y);else{if(step)ctx.lineTo(x,yAt(prev.y));ctx.lineTo(x,y)}prev=p;
+    if(dots){ctx.moveTo(x-1,y);ctx.lineTo(x+1,y)}else if(!prev||p.x-prev.x>(gapMs??Math.max(15000,windowS*1000/300*2.5))){ctx.moveTo(x,y);ctx.lineTo(x+.5,y)}else{if(step)ctx.lineTo(x,yAt(prev.y));ctx.lineTo(x,y)}prev=p;
   }ctx.stroke();
   if(!vals.length){ctx.textAlign="center";ctx.fillText("Waiting for valid data",W/2,H/2)}
 }
@@ -184,16 +185,18 @@ function renderHumidity(d){
   $("humiditystate").textContent=ok?(arch?"RECORDED ESTIMATE":"LIVE · ESTIMATE"):(arch?"NO VALID RECORDED DATA":"SENSOR UNAVAILABLE");
   $("rhbasis").textContent=cal.anchor_rh_pct!=null?num(cal.anchor_voltage_v,3)+" V → "+num(cal.anchor_rh_pct,1)+"% (provisional)":"No calibration on record";
   const weather=cal.weather_anchor_rh_pct!=null?"Weather model: "+num(cal.outdoor_mid_c,1)+"°C outside / "+num(cal.outdoor_rh_pct,0)+"% RH → "+num(cal.indoor_temp_c,1)+"°C indoors; reference "+num(cal.weather_low_rh_pct,1)+"–"+num(cal.weather_high_rh_pct,1)+"% across outdoor temperature bounds. ":"";
-  $("humiditynote").textContent=(h.error||(!ok&&r?.error)||r?.estimate_error||"")+(h.error||(!ok&&r?.error)||r?.estimate_error?" · ":"")+(arch?"Archived values. ":"")+weather+"Assumed response; not calibrated or a desiccant saturation measurement.";
+  $("humiditynote").textContent=(h.error||(!ok&&r?.error)||r?.estimate_error||"")+(h.error||(!ok&&r?.error)||r?.estimate_error?" · ":"")+(arch?"Archived values. ":h.recorded?"Graph: recorded test history; tiles: live sensor. ":"Graph: separate live 60-second trace. ")+weather+"Assumed response; not calibrated or a desiccant saturation measurement.";
   $("humiditylink").classList.toggle("hidden",!h.recorded||!d.session);
   if(h.recorded&&d.session)$("humiditylink").href="/download?file=humidity.csv&session="+encodeURIComponent(d.session);
-  plot("rhplot",h.rows||[],"rh_est_pct","#ffc16b",100,h.window_s||60);
-  plot("rhvoltplot",h.rows||[],"voltage_v","#54c5ed",4.096,h.window_s||60);
+  plot("rhplot",h.rows||[],"rh_est_pct","#ffc16b",100,h.window_s||60,false,null,h.timeline);
+  plot("rhvoltplot",h.rows||[],"voltage_v","#54c5ed",4.096,h.window_s||60,false,null,h.timeline);
 }
 function render(d){
   last=d;let rows=d.rows||[],row=rows.at(-1),s=d.summary||{},events=d.events||[],interval=s.interval_s||5,stale=d.age_s==null||d.age_s>Math.max(20,interval*3),stopped=!!s.stopped_utc;
   archiveOptions(d);
   renderHumidity(d);
+  const tl=d.timeline,zoom=tl?.range==="60s";
+  $("trendstatus").textContent=tl?"Elapsed "+ageAxis(tl.elapsed_s)+" · axis "+ageAxis((tl.left_utc_ms-tl.start_utc_ms)/1000)+" to "+ageAxis((tl.right_utc_ms-tl.start_utc_ms)/1000)+(d.history_ready===false?" · indexing history…":" · "+(zoom?"raw recent samples":"extrema retained")):"Elapsed test time · waiting for samples";
   let feed=d.live_alerts;
   if(feed){
     if(seenSession!==feed.id){seenSession=feed.id;seenCount=feed.count}
@@ -213,8 +216,12 @@ function render(d){
   $("qduty").textContent="Observed Q duty (60 s): "+(fast.last_60s_duty_pct==null?"—":num(fast.last_60s_duty_pct,1)+"%");
   $("faststatus").textContent=fast.target_hz?fast.target_hz+" Hz target · "+(fast.valid_samples??0).toLocaleString()+" valid · "+(fast.invalid_samples??0)+" invalid · "+(fRecent&&!stopped&&!chosen?"live":"last recorded"):"No high-resolution data for this session";
   $("fastmetrics").textContent="Starts: "+(fast.observed_starts??"—")+" · last complete burst: "+(fast.last_completed_burst_s==null?"—":num(fast.last_completed_burst_s,2)+" s")+" · Q duty: "+(fast.last_60s_duty_pct==null?"—":num(fast.last_60s_duty_pct,1)+"%")+" · coverage "+num(fast.last_60s_coverage_s,1)+" s / 60 s";
-  plot("fastpressure",fastRows,"pressure_mbar","#54c5ed",30,60,false,Math.max(250,3000/(fast.target_hz||10)));
-  plot("fastpump",fastRows.map(r=>({...r,pump_bit:r.pressurizing==="True"?1:0})),"pump_bit","#50d89a",1,60,true,Math.max(250,3000/(fast.target_hz||10)));
+  const fastTrend=d.fast_trend||fastRows,fastWidth=d.trend_widths?.["fast.csv"]||0;
+  const compressed=!zoom&&fastWidth>0;
+  const rawGap=Math.max(250,3000/(fast.target_hz||10)),gap=compressed?Math.max(rawGap,fastWidth*2500):rawGap;
+  $("fastscale").textContent=compressed?"duration · bucket extrema (on/off samples)":zoom?"last 60 seconds · raw samples":"duration";
+  plot("fastpressure",fastTrend,"pressure_mbar","#54c5ed",30,d.trend_window_s,false,gap,tl);
+  plot("fastpump",fastTrend.map(r=>({...r,pump_bit:r.pressurizing==="True"?1:r.pressurizing==="False"?0:null})),"pump_bit","#50d89a",1,d.trend_window_s,true,gap,tl,compressed);
   val("temp",num(r?.temp_c),"°C");$("hours").textContent="Lifetime compressor: "+num(r?.compressor_hours,1)+" h";
   let alarms=[];try{alarms=JSON.parse(r?.alarm_codes||"[]")}catch(e){}
   val("alarms",r?alarms.length:"—","");$("alarms").className="value "+(r?alarms.length?"bad":"good":"neutral");$("alarmtext").textContent=r?(alarms.length?alarms.map(a=>alarmNames[a]||("Code "+a)).join(", "):"None reported"):"Unknown";
@@ -222,7 +229,7 @@ function render(d){
   $("evidence").textContent=s.both_dry_delivery_observed?"Both observed delivering dry air": "Both dry delivery not yet demonstrated";$("evidence").className=s.both_dry_delivery_observed?"good":"neutral";
   $("events").innerHTML=events.length?events.slice(-15).reverse().map(e=>'<div class="event"><span class="'+(e.severity==="warning"?"warn":"")+'">'+esc(alertMessage(e))+'</span><span class="muted">'+esc(new Date(e.timestamp_utc).toLocaleString())+'</span></div>').join(""):'<small>Waiting for observed transitions.</small>';
   $("session").textContent=d.session?"Session "+d.session+" · "+(s.valid_samples??0)+" valid samples · "+(d.disk_free_bytes/1073741824).toFixed(1)+" GB free":"No session";
-  plot("pressureplot",d.trend||rows,"pressure_mbar","#54c5ed",40,d.trend_window_s);plot("dutyplot",d.trend||rows,"duty_pct","#50d89a",100,d.trend_window_s);
+  plot("pressureplot",d.trend||rows,"pressure_mbar","#54c5ed",40,d.trend_window_s,false,null,tl);plot("dutyplot",d.trend||rows,"duty_pct","#50d89a",100,d.trend_window_s,false,null,tl);
 }
 let managerData=null,managerTab="sessions",managerSelected=null,managerBusy=false,managerConfirm=null;
 function sizeText(bytes){if(!Number.isFinite(bytes))return "—";let units=["B","KiB","MiB","GiB","TiB"],i=0;while(bytes>=1024&&i<units.length-1){bytes/=1024;i++}return bytes.toFixed(i===0?0:1)+" "+units[i]}
